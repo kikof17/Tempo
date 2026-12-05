@@ -122,17 +122,46 @@ function normalizeContractSettings(settings) {
   if (!("previousPeriods" in settings)) {
     result.previousPeriods = [{ startDate: "0001-01-01", hcTtc: result.previousHcTtc, hpTtc: result.previousHpTtc, annualSubscriptionTtc: result.previousSubscriptionTtc }];
   }
+  for (const key of ["tempoPeriods", "previousPeriods"]) {
+    if (!Array.isArray(result[key])) continue;
+    const sorted = [...result[key]].sort((first, second) => first.startDate.localeCompare(second.startDate));
+    result[key] = sorted.map((period, index) => {
+      if ("endDate" in period) return period;
+      const next = sorted[index + 1];
+      if (!next) return { ...period, endDate: null };
+      const date = new Date(`${next.startDate}T00:00:00`);
+      date.setDate(date.getDate() - 1);
+      return { ...period, endDate: toIsoDate(date) };
+    });
+  }
   return result;
 }
 
 function periodForDate(periods, date) {
-  return periods.filter((period) => period.startDate <= date).sort((first, second) => second.startDate.localeCompare(first.startDate))[0] ?? null;
+  return periods.find((period) => period.startDate <= date && (!period.endDate || date <= period.endDate)) ?? null;
 }
 
 function energyCost(kwh, rate) {
   if (!isFiniteNumber(kwh)) return null;
   if (kwh === 0) return 0;
   return isFiniteNumber(rate) ? kwh * rate : null;
+}
+
+function pricePerKwh(period, key, beforeTempo) {
+  if (!period) return null;
+  const price = beforeTempo ? period[key === "hc" ? "hcTtc" : "hpTtc"] : period.tariffs?.[key];
+  if (period.priceBasis !== "ht") return price;
+  const ht = beforeTempo ? period[key === "hc" ? "hcHt" : "hpHt"] : period.tariffsHt?.[key];
+  if (!isFiniteNumber(ht) || !isFiniteNumber(period.energyTaxHtPerKwh) || !isFiniteNumber(period.energyVatPercent)) return null;
+  return (ht + period.energyTaxHtPerKwh) * (1 + period.energyVatPercent / 100);
+}
+
+function annualSubscription(period) {
+  if (!period) return null;
+  if (period.priceBasis !== "ht") return period.annualSubscriptionTtc;
+  if (!isFiniteNumber(period.annualSubscriptionHt) || !isFiniteNumber(period.subscriptionVatPercent) || !isFiniteNumber(period.annualCtaHt)) return null;
+  if (period.annualCtaHt !== 0 && !isFiniteNumber(period.ctaVatPercent)) return null;
+  return period.annualSubscriptionHt * (1 + period.subscriptionVatPercent / 100) + period.annualCtaHt * (1 + (period.ctaVatPercent ?? 0) / 100);
 }
 
 function loadContractSettings() {
@@ -152,9 +181,19 @@ function loadContractSettings() {
 function validateContractSettings(settings) {
   const validNumber = (value) => value === null || (isFiniteNumber(value) && value >= 0);
   const validDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00`)) && toIsoDate(new Date(`${value}T00:00:00`)) === value;
-  const validPeriods = (periods, tempo) => Array.isArray(periods) && new Set(periods.map((period) => period.startDate)).size === periods.length && periods.every((period) => validDate(period.startDate) && validNumber(period.annualSubscriptionTtc) && (tempo
-    ? period.tariffs && Object.keys(TARIFFS).every((key) => validNumber(period.tariffs[key]))
-    : validNumber(period.hcTtc) && validNumber(period.hpTtc)));
+  const validPeriods = (periods, tempo) => Array.isArray(periods) && periods.every((period, index) => {
+    const datesValid = validDate(period.startDate) && (period.endDate === null || (validDate(period.endDate) && period.endDate >= period.startDate)) && (!index || (periods[index - 1].endDate !== null && periods[index - 1].endDate < period.startDate));
+    if (!datesValid || ![undefined, "ttc", "ht"].includes(period.priceBasis)) return false;
+    if (period.priceBasis === "ht") {
+      const taxFields = [period.energyTaxHtPerKwh, period.energyVatPercent, period.annualSubscriptionHt, period.subscriptionVatPercent, period.annualCtaHt, period.ctaVatPercent];
+      return taxFields.every(validNumber) && (tempo
+        ? period.tariffsHt && Object.keys(TARIFFS).every((key) => validNumber(period.tariffsHt[key]))
+        : validNumber(period.hcHt) && validNumber(period.hpHt));
+    }
+    return validNumber(period.annualSubscriptionTtc) && (tempo
+      ? period.tariffs && Object.keys(TARIFFS).every((key) => validNumber(period.tariffs[key]))
+      : validNumber(period.hcTtc) && validNumber(period.hpTtc));
+  });
   if (!validDate(settings.tempoStartDate) || !validNumber(settings.subscribedPowerKva) || typeof settings.supplier !== "string" || !validPeriods(settings.tempoPeriods, true) || !validPeriods(settings.previousPeriods, false)) {
     throw new Error("Paramètres invalides.");
   }
@@ -185,10 +224,13 @@ function populateSettingsForm() {
 
 function periodMarkup(period, tempo) {
   const field = (name, label, value, unit) => `<label>${label} (${unit}) <input data-field="${name}" type="number" min="0" step="any" value="${value ?? ""}" /></label>`;
-  const prices = tempo
-    ? [["hcBlue", "Bleu HC"], ["hpBlue", "Bleu HP"], ["hcWhite", "Blanc HC"], ["hpWhite", "Blanc HP"], ["hcRed", "Rouge HC"], ["hpRed", "Rouge HP"]].map(([key, label]) => field(key, label, period.tariffs?.[key], "€/kWh")).join("")
-    : field("hcTtc", "Heures creuses", period.hcTtc, "€/kWh") + field("hpTtc", "Heures pleines", period.hpTtc, "€/kWh");
-  return `<div class="tariff-period" data-period><div class="period-heading"><label>À partir du <input data-field="startDate" type="date" value="${period.startDate}" required /></label><button class="period-remove" type="button" title="Supprimer cette période" aria-label="Supprimer cette période">×</button></div><div class="settings-grid">${prices}${field("annualSubscriptionTtc", "Abonnement", period.annualSubscriptionTtc, "€/an")}</div></div>`;
+  const colorNames = [["hcBlue", "Bleu HC"], ["hpBlue", "Bleu HP"], ["hcWhite", "Blanc HC"], ["hpWhite", "Blanc HP"], ["hcRed", "Rouge HC"], ["hpRed", "Rouge HP"]];
+  const ttcPrices = tempo ? colorNames.map(([key, label]) => field(key, label, period.tariffs?.[key], "€/kWh TTC")).join("")
+    : field("hcTtc", "Heures creuses", period.hcTtc, "€/kWh TTC") + field("hpTtc", "Heures pleines", period.hpTtc, "€/kWh TTC");
+  const htPrices = tempo ? colorNames.map(([key, label]) => field(`${key}Ht`, label, period.tariffsHt?.[key], "€/kWh HT")).join("")
+    : field("hcHt", "Heures creuses", period.hcHt, "€/kWh HT") + field("hpHt", "Heures pleines", period.hpHt, "€/kWh HT");
+  const ht = period.priceBasis === "ht";
+  return `<div class="tariff-period" data-period><div class="period-heading"><label>À partir du <input data-field="startDate" type="date" value="${period.startDate ?? ""}" required /></label><label>Jusqu'au <input data-field="endDate" type="date" value="${period.endDate ?? ""}" /></label><label>Prix saisis <select data-field="priceBasis"><option value="ttc"${ht ? "" : " selected"}>TTC</option><option value="ht"${ht ? " selected" : ""}>HT</option></select></label><button class="period-remove" type="button" title="Supprimer cette période" aria-label="Supprimer cette période">×</button></div><div class="settings-grid" data-basis="ttc"${ht ? " hidden" : ""}>${ttcPrices}${field("annualSubscriptionTtc", "Abonnement", period.annualSubscriptionTtc, "€/an TTC")}</div><div class="settings-grid" data-basis="ht"${ht ? "" : " hidden"}>${htPrices}${field("energyTaxHtPerKwh", "CSPE / taxe énergie", period.energyTaxHtPerKwh, "€/kWh HT")}${field("energyVatPercent", "TVA énergie", period.energyVatPercent, "%")}${field("annualSubscriptionHt", "Abonnement", period.annualSubscriptionHt, "€/an HT")}${field("subscriptionVatPercent", "TVA abonnement", period.subscriptionVatPercent, "%")}${field("annualCtaHt", "CTA annualisée", period.annualCtaHt, "€/an HT")}${field("ctaVatPercent", "TVA CTA", period.ctaVatPercent, "%")}</div><p class="comparison-note" data-ht-note${ht ? "" : " hidden"}>La CTA indiquée doit être un montant annuel HT, et non le montant partiel d'une facture.</p></div>`;
 }
 
 function readPeriod(row, tempo) {
@@ -196,9 +238,19 @@ function readPeriod(row, tempo) {
     const value = row.querySelector(`[data-field="${name}"]`).value;
     return value === "" ? null : Number(value);
   };
-  const result = { startDate: row.querySelector('[data-field="startDate"]').value, annualSubscriptionTtc: number("annualSubscriptionTtc") };
-  if (tempo) result.tariffs = Object.fromEntries(Object.keys(TARIFFS).map((key) => [key, number(key)]));
-  else Object.assign(result, { hcTtc: number("hcTtc"), hpTtc: number("hpTtc") });
+  const result = {
+    startDate: row.querySelector('[data-field="startDate"]').value,
+    endDate: row.querySelector('[data-field="endDate"]').value || null,
+    priceBasis: row.querySelector('[data-field="priceBasis"]').value,
+    annualSubscriptionTtc: number("annualSubscriptionTtc"),
+    energyTaxHtPerKwh: number("energyTaxHtPerKwh"), energyVatPercent: number("energyVatPercent"),
+    annualSubscriptionHt: number("annualSubscriptionHt"), subscriptionVatPercent: number("subscriptionVatPercent"),
+    annualCtaHt: number("annualCtaHt"), ctaVatPercent: number("ctaVatPercent"),
+  };
+  if (tempo) {
+    result.tariffs = Object.fromEntries(Object.keys(TARIFFS).map((key) => [key, number(key)]));
+    result.tariffsHt = Object.fromEntries(Object.keys(TARIFFS).map((key) => [key, number(`${key}Ht`)]));
+  } else Object.assign(result, { hcTtc: number("hcTtc"), hpTtc: number("hpTtc"), hcHt: number("hcHt"), hpHt: number("hpHt") });
   return result;
 }
 
@@ -208,12 +260,21 @@ function bindPeriodEditor(containerId, buttonId, tempo) {
     const rows = [...container.querySelectorAll("[data-period]")];
     const period = rows.length ? readPeriod(rows[rows.length - 1], tempo) : (tempo ? { tariffs: {} } : {});
     period.startDate = "";
+    period.endDate = null;
     container.insertAdjacentHTML("beforeend", periodMarkup(period, tempo));
     container.querySelectorAll('[data-field="startDate"]')[rows.length].focus();
   });
   container.addEventListener("click", (event) => {
     const button = event.target.closest(".period-remove");
     if (button && container.contains(button)) button.closest("[data-period]").remove();
+  });
+  container.addEventListener("change", (event) => {
+    if (event.target.dataset.field !== "priceBasis") return;
+    const row = event.target.closest("[data-period]");
+    const ht = event.target.value === "ht";
+    row.querySelector('[data-basis="ttc"]').hidden = ht;
+    row.querySelector('[data-basis="ht"]').hidden = !ht;
+    row.querySelector("[data-ht-note]").hidden = !ht;
   });
 }
 
@@ -222,6 +283,22 @@ function bindSettings() {
   els.settingsMessage.textContent = settingsLoadWarning;
   bindPeriodEditor("tempoPeriods", "addTempoPeriod", true);
   bindPeriodEditor("previousPeriods", "addPreviousPeriod", false);
+  document.getElementById("periodImport").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const imported = JSON.parse(await file.text());
+      const settings = normalizeContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: contractSettings.tempoStartDate, tempoPeriods: imported.tempoPeriods ?? [], previousPeriods: imported.previousPeriods ?? [] });
+      validateContractSettings(settings);
+      document.getElementById("tempoPeriods").insertAdjacentHTML("beforeend", settings.tempoPeriods.map((period) => periodMarkup(period, true)).join(""));
+      document.getElementById("previousPeriods").insertAdjacentHTML("beforeend", settings.previousPeriods.map((period) => periodMarkup(period, false)).join(""));
+      els.settingsMessage.textContent = "Périodes ajoutées au formulaire. Vérifiez les chevauchements avant d'enregistrer.";
+    } catch (error) {
+      els.settingsMessage.textContent = "Fichier de périodes invalide. Aucun réglage enregistré n'a été modifié.";
+    } finally {
+      event.target.value = "";
+    }
+  });
   els.settingsToggle.addEventListener("click", () => {
     els.settingsPanel.hidden = !els.settingsPanel.hidden;
     els.settingsToggle.setAttribute("aria-expanded", String(!els.settingsPanel.hidden));
@@ -240,7 +317,7 @@ function bindSettings() {
       saveContractSettings(settings);
       els.settingsMessage.textContent = "Paramètres enregistrés sur cet appareil.";
     } catch (error) {
-      els.settingsMessage.textContent = "Enregistrement impossible : vérifiez les dates, les doublons, les prix et le stockage local.";
+      els.settingsMessage.textContent = "Enregistrement impossible : vérifiez les dates, les périodes qui se chevauchent, les prix et le stockage local.";
     }
   });
 }
@@ -451,15 +528,15 @@ function enrichRow(row) {
     ? isFiniteNumber(previousHcKwh) && isFiniteNumber(previousHpKwh)
     : ["hcBlueKwh", "hpBlueKwh", "hcWhiteKwh", "hpWhiteKwh", "hcRedKwh", "hpRedKwh"].every((key) => isFiniteNumber(row[key]));
 
-  const slotCosts = Object.fromEntries(Object.keys(TARIFFS).map((key) => [key, energyCost(row[`${key}Kwh`], tariffPeriod?.tariffs?.[key])]));
+  const slotCosts = Object.fromEntries(Object.keys(TARIFFS).map((key) => [key, energyCost(row[`${key}Kwh`], pricePerKwh(tariffPeriod, key, false))]));
   const tempoCost = Object.values(slotCosts).every(isFiniteNumber) ? Object.values(slotCosts).reduce((total, cost) => total + cost, 0) : null;
-  const previousHcCost = energyCost(previousHcKwh, tariffPeriod?.hcTtc);
-  const previousHpCost = energyCost(previousHpKwh, tariffPeriod?.hpTtc);
+  const previousHcCost = energyCost(previousHcKwh, pricePerKwh(tariffPeriod, "hc", true));
+  const previousHpCost = energyCost(previousHpKwh, pricePerKwh(tariffPeriod, "hp", true));
   const dailyCost = beforeTempo
     ? (previousHcCost === null || previousHpCost === null ? null : previousHcCost + previousHpCost)
     : (dailyKwhComplete ? tempoCost : null);
   const daysInYear = isLeapYear(row.date.getFullYear()) ? 366 : 365;
-  const subscription = tariffPeriod?.annualSubscriptionTtc;
+  const subscription = annualSubscription(tariffPeriod);
   const dailySubscriptionTtc = isFiniteNumber(subscription) ? subscription / daysInYear : null;
   const dailyTotalTtc = dailyCost === null || dailySubscriptionTtc === null ? null : dailyCost + dailySubscriptionTtc;
 
@@ -891,7 +968,10 @@ function render() {
   if (isDesktopApp()) {
     const tariffFormat = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 10 });
     const latest = [...contractSettings.tempoPeriods].sort((first, second) => second.startDate.localeCompare(first.startDate))[0];
-    const price = (key) => isFiniteNumber(latest?.tariffs[key]) ? `${tariffFormat.format(latest.tariffs[key])} €` : "-";
+    const price = (key) => {
+      const value = pricePerKwh(latest, key, false);
+      return isFiniteNumber(value) ? `${tariffFormat.format(value)} €` : "-";
+    };
     els.tariffNote.textContent = latest ? `Dernier barème Tempo, à partir du ${formatDate(new Date(`${latest.startDate}T00:00:00`))} : Bleu HC ${price("hcBlue")}, Bleu HP ${price("hpBlue")}, Blanc HC ${price("hcWhite")}, Blanc HP ${price("hpWhite")}, Rouge HC ${price("hcRed")}, Rouge HP ${price("hpRed")} par kWh TTC.` : "Aucun tarif Tempo configuré.";
     els.subscriptionNote.textContent = "Abonnement TTC calculé au prorata selon les périodes configurées.";
   }

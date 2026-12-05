@@ -552,3 +552,49 @@ test("a missing price is still reported for consumption known today", async () =
   assert.match(renderer.elements.get("colorSummary").innerHTML, /Tarif manquant : 1 jour/);
   assert.match(renderer.elements.get("colorSummary").innerHTML, /HC 1 kWh.*HP -/);
 });
+
+test("tariff end dates are inclusive, gaps stay unknown and overlaps are rejected", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const settings = { supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [
+    { startDate: "2025-01-01", endDate: "2025-01-31", hcTtc: 0.1, hpTtc: 0.2, annualSubscriptionTtc: 365 },
+    { startDate: "2025-02-02", endDate: null, hcTtc: 0.2, hpTtc: 0.4, annualSubscriptionTtc: 730 },
+  ] };
+  renderer.context.saveContractSettings(settings);
+  const day = (date) => renderer.context.enrichRow({ date: new Date(`${date}T00:00:00`), hcBlueKwh: 1, hpBlueKwh: 1 });
+  assert.ok(Math.abs(day("2025-01-31").dailyCost - 0.3) < 0.00001);
+  assert.equal(day("2025-02-01").dailyCost, null);
+  assert.ok(Math.abs(day("2025-02-02").dailyCost - 0.6) < 0.00001);
+  assert.throws(() => renderer.context.saveContractSettings({ ...settings, previousPeriods: [settings.previousPeriods[0], { ...settings.previousPeriods[1], startDate: "2025-01-31" }] }));
+});
+
+test("existing start-only periods migrate to inclusive end dates", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const migrated = renderer.context.normalizeContractSettings({ tempoStartDate: "2026-06-16", tempoPeriods: [{ startDate: "2026-08-01", tariffs: {}, annualSubscriptionTtc: null }, { startDate: "2026-06-16", tariffs: {}, annualSubscriptionTtc: null }], previousPeriods: [] });
+  assert.equal(migrated.tempoPeriods[0].endDate, "2026-07-31");
+  assert.equal(migrated.tempoPeriods[1].endDate, null);
+});
+
+test("HT periods include energy tax, separate VAT rates and annual CTA", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const period = { startDate: "2025-01-01", endDate: "2025-12-31", priceBasis: "ht", hcHt: 0.1, hpHt: 0.2, energyTaxHtPerKwh: 0.03, energyVatPercent: 20, annualSubscriptionHt: 365, subscriptionVatPercent: 5.5, annualCtaHt: 40, ctaVatPercent: 20 };
+  renderer.context.saveContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [period] });
+  const row = renderer.context.enrichRow({ date: new Date(2025, 0, 1), hcBlueKwh: 1, hpBlueKwh: 1 });
+  assert.ok(Math.abs(row.dailyCost - 0.432) < 0.000001);
+  assert.ok(Math.abs(row.dailySubscriptionTtc - (365 * 1.055 + 40 * 1.2) / 365) < 0.000001);
+  const unknown = { ...period, energyTaxHtPerKwh: null };
+  renderer.context.saveContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [unknown] });
+  assert.equal(renderer.context.enrichRow({ date: new Date(2025, 0, 1), hcBlueKwh: 1, hpBlueKwh: 1 }).dailyCost, null);
+});
+
+test("Tempo HT periods calculate converted prices and display the effective tariff", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const period = { startDate: "2026-06-16", endDate: null, priceBasis: "ht", tariffsHt: { hcBlue: 0.1, hpBlue: 0.2, hcWhite: 0.3, hpWhite: 0.4, hcRed: 0.5, hpRed: 0.6 }, energyTaxHtPerKwh: 0.03, energyVatPercent: 20, annualSubscriptionHt: 365, subscriptionVatPercent: 5.5, annualCtaHt: 0, ctaVatPercent: null };
+  renderer.context.saveContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [period], previousPeriods: [] });
+  const row = renderer.context.enrichRow({ date: new Date(2026, 11, 1), hcBlueKwh: 1, hpBlueKwh: 1, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 });
+  assert.ok(Math.abs(row.dailyCost - 0.432) < 0.000001);
+  assert.match(renderer.elements.get("tariffNote").textContent, /Bleu HC 0,1560/);
+});

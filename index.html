@@ -42,13 +42,16 @@
             <label>Puissance souscrite (kVA) <input id="setting-subscribedPowerKva" type="number" min="0" step="0.1" /></label>
             <label>Début du contrat Tempo <input id="setting-tempoStartDate" type="date" required /></label>
           </div>
-          <h3>Tarifs Tempo TTC</h3>
+          <h3>Tarifs Tempo</h3>
           <div id="tempoPeriods"></div>
           <button class="period-add" id="addTempoPeriod" type="button">Ajouter une période Tempo</button>
-          <h3>Avant Tempo : ancien contrat TTC</h3>
+          <h3>Avant Tempo : ancien contrat</h3>
           <div id="previousPeriods"></div>
           <button class="period-add" id="addPreviousPeriod" type="button">Ajouter une période avant Tempo</button>
-          <p class="comparison-note">Chaque tarif s'applique à partir de sa date de début et jusqu'à la veille de la période suivante. Laisser un prix vide s'il est inconnu.</p>
+          <p class="comparison-note">Les bornes sont inclusives. Une fin vide signifie sans date de fin ; les périodes ne doivent pas se chevaucher. Laisser un prix vide s'il est inconnu.</p>
+          <p class="comparison-note">Les rappels de facture et frais exceptionnels ne sont pas inclus dans les calculs.</p>
+          <label class="period-import">Ajouter des périodes depuis un fichier JSON <input id="periodImport" type="file" accept=".json,application/json" /></label>
+          <p class="comparison-note">Les périodes importées sont ajoutées au formulaire ; elles ne modifient les réglages qu'après enregistrement.</p>
           <div class="settings-actions"><button type="submit">Enregistrer</button><span id="settingsMessage" role="status"></span></div>
         </form>
       </section>
