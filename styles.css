@@ -35,7 +35,7 @@ body {
 }
 
 body:has(#desktopUpdates:not([hidden])) .layout {
-  width: min(1920px, calc(100% - 32px));
+  width: min(1460px, calc(100% - 32px));
 }
 
 .hero {
@@ -183,6 +183,19 @@ input[type="file"] {
   margin: 12px 0 0;
 }
 
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.settings-grid label { display: grid; gap: 5px; font-size: 0.85rem; }
+.settings-grid input { width: 100%; min-width: 0; padding: 8px; border: 1px solid #c5d8d2; border-radius: 6px; font: inherit; }
+.settings-panel h3 { margin: 18px 0 10px; font-size: 0.95rem; }
+.settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.settings-actions button { padding: 9px 16px; border: 1px solid #148965; border-radius: 6px; background: #1f9d77; color: white; font: inherit; font-weight: 700; cursor: pointer; }
+#settingsMessage { font-size: 0.85rem; }
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -294,6 +307,7 @@ th {
 .daily-blue { background: #e7f2fc; }
 .daily-white { background: #f1f3f4; }
 .daily-red { background: #fbeae7; }
+.daily-previous { min-width: 54px; text-align: right; white-space: nowrap; border-right: 1px solid #e4efec; background: #f5f2e7; }
 .daily-empty { min-width: 54px; border-right: 1px solid #e4efec; }
 .daily-total { min-width: 80px; background: #f7faf9; font-weight: 700; }
 

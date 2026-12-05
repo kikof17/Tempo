@@ -29,8 +29,38 @@
 
       <section class="update-bar" id="desktopUpdates" hidden>
         <button id="checkUpdatesBtn" type="button">Rechercher des mises à jour</button>
+        <button id="settingsToggle" type="button" aria-expanded="false" aria-controls="settingsPanel">Paramétrage</button>
         <span id="updateStatus" role="status" aria-live="polite"></span>
         <button id="openReleaseBtn" type="button" hidden>Télécharger la mise à jour</button>
+      </section>
+
+      <section class="panel settings-panel" id="settingsPanel" hidden>
+        <h2>Paramétrage du contrat</h2>
+        <form id="settingsForm">
+          <div class="settings-grid">
+            <label>Fournisseur <input id="setting-supplier" type="text" autocomplete="organization" /></label>
+            <label>Puissance souscrite (kVA) <input id="setting-subscribedPowerKva" type="number" min="0" step="0.1" /></label>
+            <label>Début du contrat Tempo <input id="setting-tempoStartDate" type="date" required /></label>
+            <label>Abonnement Tempo TTC (€/an) <input id="setting-annualSubscriptionTtc" type="number" min="0" step="0.01" required /></label>
+          </div>
+          <h3>Tarifs Tempo TTC (€/kWh)</h3>
+          <div class="settings-grid">
+            <label>Bleu HC <input id="setting-hcBlue" type="number" min="0" step="0.0001" required /></label>
+            <label>Bleu HP <input id="setting-hpBlue" type="number" min="0" step="0.0001" required /></label>
+            <label>Blanc HC <input id="setting-hcWhite" type="number" min="0" step="0.0001" required /></label>
+            <label>Blanc HP <input id="setting-hpWhite" type="number" min="0" step="0.0001" required /></label>
+            <label>Rouge HC <input id="setting-hcRed" type="number" min="0" step="0.0001" required /></label>
+            <label>Rouge HP <input id="setting-hpRed" type="number" min="0" step="0.0001" required /></label>
+          </div>
+          <h3>Avant Tempo : ancien contrat TTC</h3>
+          <div class="settings-grid">
+            <label>Heures creuses (€/kWh) <input id="setting-previousHcTtc" type="number" min="0" step="0.0001" /></label>
+            <label>Heures pleines (€/kWh) <input id="setting-previousHpTtc" type="number" min="0" step="0.0001" /></label>
+            <label>Abonnement (€/an) <input id="setting-previousSubscriptionTtc" type="number" min="0" step="0.01" /></label>
+          </div>
+          <p class="comparison-note">Saisir les tarifs toutes taxes comprises. Ils sont appliqués à toute leur période respective ; les changements historiques de prix ne sont pas pris en compte.</p>
+          <div class="settings-actions"><button type="submit">Enregistrer</button><span id="settingsMessage" role="status"></span></div>
+        </form>
       </section>
 
       <section class="panel controls">
@@ -88,6 +118,7 @@
           <div class="chart-wrap">
             <canvas id="monthlyChart"></canvas>
           </div>
+          <p class="comparison-note" id="monthlyChartNote" hidden></p>
         </article>
       </section>
 
@@ -123,7 +154,7 @@
 
       <section class="panel note">
         <h2>Tarifs pris en compte</h2>
-        <p>
+        <p id="tariffNote">
           Barème Tempo utilisé (à partir du 01/08/2026) : Bleu HC 0,1356 €, Bleu HP 0,1654 €,
           Blanc HC 0,1536 €, Blanc HP 0,1921 €, Rouge HC 0,1615 €, Rouge HP 0,7295 €.
         </p>
@@ -131,7 +162,7 @@
           Les lignes journalières marquées <strong>NC</strong> dans les exports mensuels sont
           recalculées via la différence d’index quand c’est possible.
         </p>
-        <p>
+        <p id="subscriptionNote">
           Abonnement contrat inclus dans les calculs: <strong>345,48 € TTC / an</strong>,
           appliqué au prorata journalier.
         </p>

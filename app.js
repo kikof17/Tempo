@@ -7,8 +7,21 @@ const TARIFFS = {
   hpRed: 0.7295,
 };
 
-const ANNUAL_SUBSCRIPTION_TTC = 345.48;
+let annualSubscriptionTtc = 345.48;
 const IMPORT_STORAGE_KEY = "tempo-tracker-imported-rows-v1";
+const SETTINGS_STORAGE_KEY = "tempo-tracker-contract-settings-v1";
+const DEFAULT_CONTRACT_SETTINGS = {
+  supplier: "",
+  subscribedPowerKva: null,
+  tempoStartDate: "2026-06-16",
+  annualSubscriptionTtc: 345.48,
+  tariffs: { ...TARIFFS },
+  previousHcTtc: null,
+  previousHpTtc: null,
+  previousSubscriptionTtc: null,
+};
+let contractSettings = structuredClone(DEFAULT_CONTRACT_SETTINGS);
+let settingsLoadWarning = "";
 
 const MONTH_NAMES = [
   "Janvier",
@@ -56,6 +69,13 @@ const els = {
   desktopColors: document.getElementById("desktopColors"),
   colorSummary: document.getElementById("colorSummary"),
   colorSummaryTitle: document.getElementById("colorSummaryTitle"),
+  settingsToggle: document.getElementById("settingsToggle"),
+  settingsPanel: document.getElementById("settingsPanel"),
+  settingsForm: document.getElementById("settingsForm"),
+  settingsMessage: document.getElementById("settingsMessage"),
+  tariffNote: document.getElementById("tariffNote"),
+  subscriptionNote: document.getElementById("subscriptionNote"),
+  monthlyChartNote: document.getElementById("monthlyChartNote"),
 };
 
 let dailyChart;
@@ -88,6 +108,87 @@ function isFileProtocol() {
 
 function isDesktopApp() {
   return Boolean(window.process?.versions?.electron);
+}
+
+function applyContractSettings(settings) {
+  contractSettings = settings;
+  Object.assign(TARIFFS, settings.tariffs);
+  annualSubscriptionTtc = settings.annualSubscriptionTtc;
+}
+
+function loadContractSettings() {
+  if (!isDesktopApp()) return;
+  try {
+    const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (saved) {
+      const settings = { ...DEFAULT_CONTRACT_SETTINGS, ...JSON.parse(saved) };
+      validateContractSettings(settings);
+      applyContractSettings(settings);
+    }
+  } catch (error) {
+    settingsLoadWarning = "Paramètres enregistrés illisibles : vérifiez-les avant de les enregistrer à nouveau.";
+  }
+}
+
+function validateContractSettings(settings) {
+  const tariffsValid = settings.tariffs && Object.keys(DEFAULT_CONTRACT_SETTINGS.tariffs).every((key) => isFiniteNumber(settings.tariffs[key]) && settings.tariffs[key] >= 0);
+  const optionalValid = [settings.previousHcTtc, settings.previousHpTtc, settings.previousSubscriptionTtc, settings.subscribedPowerKva]
+    .every((value) => value === null || (isFiniteNumber(value) && value >= 0));
+  const dateValid = typeof settings.tempoStartDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(settings.tempoStartDate) && !Number.isNaN(Date.parse(`${settings.tempoStartDate}T00:00:00`)) && toIsoDate(new Date(`${settings.tempoStartDate}T00:00:00`)) === settings.tempoStartDate;
+  if (!tariffsValid || !optionalValid || !isFiniteNumber(settings.annualSubscriptionTtc) || settings.annualSubscriptionTtc < 0 || !dateValid || typeof settings.supplier !== "string") {
+    throw new Error("Paramètres invalides.");
+  }
+}
+
+function saveContractSettings(settings) {
+  settings = { ...DEFAULT_CONTRACT_SETTINGS, ...settings };
+  validateContractSettings(settings);
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  applyContractSettings(settings);
+  allRows = mergeAndRepairRows(sourceRows).sort((first, second) => first.date - second.date);
+  initSelectors(allRows);
+  render();
+  refreshStatus();
+}
+
+function settingsInput(name) {
+  return document.getElementById(`setting-${name}`);
+}
+
+function populateSettingsForm() {
+  for (const name of ["supplier", "subscribedPowerKva", "tempoStartDate", "annualSubscriptionTtc", "previousHcTtc", "previousHpTtc", "previousSubscriptionTtc"]) {
+    settingsInput(name).value = contractSettings[name] ?? "";
+  }
+  for (const key of Object.keys(TARIFFS)) settingsInput(key).value = contractSettings.tariffs[key];
+}
+
+function bindSettings() {
+  populateSettingsForm();
+  els.settingsMessage.textContent = settingsLoadWarning;
+  els.settingsToggle.addEventListener("click", () => {
+    els.settingsPanel.hidden = !els.settingsPanel.hidden;
+    els.settingsToggle.setAttribute("aria-expanded", String(!els.settingsPanel.hidden));
+  });
+  els.settingsForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const optionalNumber = (name) => settingsInput(name).value === "" ? null : Number(settingsInput(name).value);
+    const settings = {
+      supplier: settingsInput("supplier").value.trim(),
+      subscribedPowerKva: optionalNumber("subscribedPowerKva"),
+      tempoStartDate: settingsInput("tempoStartDate").value,
+      annualSubscriptionTtc: Number(settingsInput("annualSubscriptionTtc").value),
+      tariffs: Object.fromEntries(Object.keys(TARIFFS).map((key) => [key, Number(settingsInput(key).value)])),
+      previousHcTtc: optionalNumber("previousHcTtc"),
+      previousHpTtc: optionalNumber("previousHpTtc"),
+      previousSubscriptionTtc: optionalNumber("previousSubscriptionTtc"),
+    };
+    try {
+      saveContractSettings(settings);
+      els.settingsMessage.textContent = "Paramètres enregistrés sur cet appareil.";
+    } catch (error) {
+      els.settingsMessage.textContent = "Enregistrement impossible. Vérifiez les valeurs et le stockage local.";
+    }
+  });
 }
 
 function loadImportedRows() {
@@ -237,6 +338,9 @@ function mergeAndRepairRows(rows) {
       if (!prev || prev.isoDate !== toIsoDate(previousDate)) {
         continue;
       }
+      if (isDesktopApp() && (prev.isoDate < contractSettings.tempoStartDate) !== (row.isoDate < contractSettings.tempoStartDate)) {
+        continue;
+      }
 
       const prevIndex = prev[indexKey];
       const currIndex = row[indexKey];
@@ -255,6 +359,11 @@ function mergeAndRepairRows(rows) {
 }
 
 function enrichRow(row) {
+  const beforeTempo = isDesktopApp() && toIsoDate(row.date) < contractSettings.tempoStartDate;
+  const previousHcKwh = beforeTempo && isFiniteNumber(row.hcBlueKwh)
+    ? row.hcBlueKwh + (row.hcWhiteKwh || 0) + (row.hcRedKwh || 0) : null;
+  const previousHpKwh = beforeTempo && isFiniteNumber(row.hpBlueKwh)
+    ? row.hpBlueKwh + (row.hpWhiteKwh || 0) + (row.hpRedKwh || 0) : null;
   const dailyKwh =
     (row.hcBlueKwh || 0) +
     (row.hpBlueKwh || 0) +
@@ -262,8 +371,11 @@ function enrichRow(row) {
     (row.hpWhiteKwh || 0) +
     (row.hcRedKwh || 0) +
     (row.hpRedKwh || 0);
+  const dailyKwhComplete = beforeTempo
+    ? isFiniteNumber(previousHcKwh) && isFiniteNumber(previousHpKwh)
+    : ["hcBlueKwh", "hpBlueKwh", "hcWhiteKwh", "hpWhiteKwh", "hcRedKwh", "hpRedKwh"].every((key) => isFiniteNumber(row[key]));
 
-  const dailyCost =
+  const tempoCost =
     (row.hcBlueKwh || 0) * TARIFFS.hcBlue +
     (row.hpBlueKwh || 0) * TARIFFS.hpBlue +
     (row.hcWhiteKwh || 0) * TARIFFS.hcWhite +
@@ -271,13 +383,27 @@ function enrichRow(row) {
     (row.hcRedKwh || 0) * TARIFFS.hcRed +
     (row.hpRedKwh || 0) * TARIFFS.hpRed;
 
+  const previousHcCost = previousHcKwh === null || (previousHcKwh !== 0 && contractSettings.previousHcTtc === null)
+    ? null : previousHcKwh * (contractSettings.previousHcTtc ?? 0);
+  const previousHpCost = previousHpKwh === null || (previousHpKwh !== 0 && contractSettings.previousHpTtc === null)
+    ? null : previousHpKwh * (contractSettings.previousHpTtc ?? 0);
+  const dailyCost = beforeTempo
+    ? (previousHcCost === null || previousHpCost === null ? null : previousHcCost + previousHpCost)
+    : (dailyKwhComplete ? tempoCost : null);
   const daysInYear = isLeapYear(row.date.getFullYear()) ? 366 : 365;
-  const dailySubscriptionTtc = ANNUAL_SUBSCRIPTION_TTC / daysInYear;
-  const dailyTotalTtc = dailyCost + dailySubscriptionTtc;
+  const subscription = beforeTempo ? contractSettings.previousSubscriptionTtc : annualSubscriptionTtc;
+  const dailySubscriptionTtc = subscription === null ? null : subscription / daysInYear;
+  const dailyTotalTtc = dailyCost === null || dailySubscriptionTtc === null ? null : dailyCost + dailySubscriptionTtc;
 
   return {
     ...row,
+    beforeTempo,
+    previousHcKwh,
+    previousHpKwh,
+    previousHcCost,
+    previousHpCost,
     dailyKwh,
+    dailyKwhComplete,
     dailyCost,
     dailySubscriptionTtc,
     dailyTotalTtc,
@@ -384,23 +510,18 @@ function getFilteredRows() {
 
 function renderCards(rows) {
   const totalKwh = sumBy(rows, "dailyKwh");
-  const totalCostEnergy = sumBy(rows, "dailyCost");
-  const totalSubscription = sumBy(rows, "dailySubscriptionTtc");
-  const totalCostTtc = sumBy(rows, "dailyTotalTtc");
   const dayCount = rows.length;
-  const avgCostEnergy = dayCount ? totalCostEnergy / dayCount : 0;
-  const avgCostTtc = dayCount ? totalCostTtc / dayCount : 0;
   const avgKwh = dayCount ? totalKwh / dayCount : 0;
 
   const cards = [
     ["Jours", `${dayCount}`],
-    ["Conso totale", `${numberFr.format(totalKwh)} kWh`],
-    ["Cout conso", money.format(totalCostEnergy)],
-    ["Abonnement (prorata)", money.format(totalSubscription)],
-    ["Cout total TTC", money.format(totalCostTtc)],
-    ["Conso moyenne/jour", `${numberFr.format(avgKwh)} kWh`],
-    ["Cout conso moyen/jour", money.format(avgCostEnergy)],
-    ["Cout TTC moyen/jour", money.format(avgCostTtc)],
+    ["Conso totale", `${numberFr.format(totalKwh)} kWh${rows.some((row) => !row.dailyKwhComplete) ? " (partiel)" : ""}`],
+    ["Cout conso", formatMoneyTotal(rows, "dailyCost")],
+    ["Abonnement (prorata)", formatMoneyTotal(rows, "dailySubscriptionTtc")],
+    ["Cout total TTC", formatMoneyTotal(rows, "dailyTotalTtc")],
+    ["Conso moyenne/jour", rows.some((row) => !row.dailyKwhComplete) ? "-" : `${numberFr.format(avgKwh)} kWh`],
+    ["Cout conso moyen/jour", formatMoneyAverage(rows, "dailyCost")],
+    ["Cout TTC moyen/jour", formatMoneyAverage(rows, "dailyTotalTtc")],
   ];
 
   els.cards.innerHTML = cards
@@ -413,15 +534,20 @@ function renderCards(rows) {
 
 function renderComparison(rows) {
   const slots = [
-    ["Heures creuses", ["hcBlue", "hcWhite", "hcRed"]],
-    ["Heures pleines", ["hpBlue", "hpWhite", "hpRed"]],
+    ["Heures creuses", "hc", ["hcBlue", "hcWhite", "hcRed"]],
+    ["Heures pleines", "hp", ["hpBlue", "hpWhite", "hpRed"]],
   ];
   const totalKwh = sumBy(rows, "dailyKwh");
   const priceFormat = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
-  els.comparisonBody.innerHTML = slots.map(([label, keys]) => {
-    const kwh = keys.reduce((total, key) => total + sumBy(rows, `${key}Kwh`), 0);
-    const cost = keys.reduce((total, key) => total + sumBy(rows, `${key}Kwh`) * TARIFFS[key], 0);
-    return `<tr><td>${label}</td><td>${numberFr.format(kwh)} kWh</td><td>${totalKwh ? numberFr.format(kwh / totalKwh * 100) + " %" : "-"}</td><td>${money.format(cost)}</td><td>${kwh ? priceFormat.format(cost / kwh) + " €/kWh" : "-"}</td></tr>`;
+  els.comparisonBody.innerHTML = slots.map(([label, period, keys]) => {
+    const amounts = rows.flatMap((row) => row.beforeTempo
+      ? [{ kwh: row[period === "hc" ? "previousHcKwh" : "previousHpKwh"], cost: row[period === "hc" ? "previousHcCost" : "previousHpCost"] }]
+      : keys.map((key) => ({ kwh: row[`${key}Kwh`], cost: isFiniteNumber(row[`${key}Kwh`]) ? row[`${key}Kwh`] * TARIFFS[key] : null })));
+    const kwh = sumBy(amounts, "kwh");
+    const complete = amounts.every((amount) => isFiniteNumber(amount.kwh) && isFiniteNumber(amount.cost));
+    const cost = sumBy(amounts, "cost");
+    const share = totalKwh && rows.every((row) => row.dailyKwhComplete) ? numberFr.format(kwh / totalKwh * 100) + " %" : "-";
+    return `<tr><td>${label}</td><td>${numberFr.format(kwh)} kWh${amounts.some((amount) => !isFiniteNumber(amount.kwh)) ? " (partiel)" : ""}</td><td>${share}</td><td>${formatMoneyTotal(amounts, "cost")}</td><td>${kwh && complete ? priceFormat.format(cost / kwh) + " €/kWh" : "-"}</td></tr>`;
   }).join("");
 }
 
@@ -429,6 +555,11 @@ function renderColorSummary(rows) {
   const month = els.monthSelect.value;
   const year = els.yearSelect.value;
   els.colorSummaryTitle.textContent = month === "all" ? `Bilan par couleur - ${year}` : `Bilan par couleur - ${MONTH_NAMES[Number(month)]} ${year}`;
+  rows = rows.filter((row) => !row.beforeTempo);
+  if (!rows.length) {
+    els.colorSummary.innerHTML = "<p>Aucune donnée Tempo pour cette période.</p>";
+    return;
+  }
   const colors = [["Bleu", "blue", "hcBlue", "hpBlue"], ["Blanc", "white", "hcWhite", "hpWhite"], ["Rouge", "red", "hcRed", "hpRed"]];
   els.colorSummary.innerHTML = colors.map(([label, color, hc, hp]) => {
     const hcKwh = sumBy(rows, `${hc}Kwh`);
@@ -448,7 +579,7 @@ function renderColorSummary(rows) {
 function renderDailyChart(rows) {
   const labels = rows.map((row) => formatDate(row.date));
   const kwh = rows.map((row) => round2(row.dailyKwh));
-  const costs = rows.map((row) => round2(row.dailyCost));
+  const costs = rows.map((row) => isFiniteNumber(row.dailyCost) ? round2(row.dailyCost) : null);
 
   if (dailyChart) {
     dailyChart.destroy();
@@ -500,6 +631,11 @@ function renderMonthlyChart(rows) {
   const keys = Object.keys(byMonth).sort();
   const labels = keys.map((key) => byMonth[key].label);
   const data = keys.map((key) => byMonth[key].cost);
+  if (isDesktopApp()) {
+    const missing = rows.filter((row) => !isFiniteNumber(row.dailyCost)).length;
+    els.monthlyChartNote.hidden = !missing;
+    els.monthlyChartNote.textContent = missing ? `${missing} jour${missing > 1 ? "s" : ""} sans coût complet exclu${missing > 1 ? "s" : ""} du graphique.` : "";
+  }
 
   if (monthlyChart) {
     monthlyChart.destroy();
@@ -531,7 +667,8 @@ function renderMonthlyChart(rows) {
 }
 
 function renderTable(rows) {
-  const displayRows = [...rows].sort((a, b) => b.date - a.date).slice(0, 20);
+  const displayRows = [...rows].sort((a, b) => b.date - a.date);
+  if (!isDesktopApp()) displayRows.splice(20);
 
   if (isDesktopApp()) {
     const colors = [
@@ -540,7 +677,12 @@ function renderTable(rows) {
       ["red", "Rouge", "hcRed", "hpRed"],
     ];
     const tableRows = displayRows.map((row) => {
-      const values = colors.map(([color, label, hc, hp]) => {
+      const values = row.beforeTempo ? [{
+        color: "previous", label: "Avant Tempo", hcKwh: row.previousHcKwh, hpKwh: row.previousHpKwh,
+        hcCost: row.previousHcCost, hpCost: row.previousHpCost,
+        subtotalKwh: isFiniteNumber(row.previousHcKwh) && isFiniteNumber(row.previousHpKwh) ? row.previousHcKwh + row.previousHpKwh : null,
+        subtotalCost: isFiniteNumber(row.previousHcCost) && isFiniteNumber(row.previousHpCost) ? row.previousHcCost + row.previousHpCost : null,
+      }] : colors.map(([color, label, hc, hp]) => {
         const hcKwh = row[`${hc}Kwh`];
         const hpKwh = row[`${hp}Kwh`];
         const hcCost = isFiniteNumber(hcKwh) ? hcKwh * TARIFFS[hc] : null;
@@ -575,7 +717,8 @@ function renderTable(rows) {
       }).join("")).join("");
       const complete = values.every((value) => isFiniteNumber(value.subtotalKwh));
       const totalKwh = complete ? numberFr.format(values.reduce((sum, value) => sum + value.subtotalKwh, 0)) : "-";
-      const totalCost = complete ? money.format(values.reduce((sum, value) => sum + value.subtotalCost, 0)) : "-";
+      const costComplete = values.every((value) => isFiniteNumber(value.subtotalCost));
+      const totalCost = costComplete ? money.format(values.reduce((sum, value) => sum + value.subtotalCost, 0)) : "-";
       const colorLabels = active.map((value) => `<span class="daily-key daily-${value.color}">${value.label}</span>`).join("");
       const orderWarning = knownOrder ? "" : '<div class="daily-order-warning">Ordre incertain</div>';
       return `<tr><td class="daily-date">${formatDate(row.date)}<div class="daily-color-keys">${colorLabels}</div>${orderWarning}</td>${cells}<td class="daily-total">${totalKwh}</td><td class="daily-total">${totalCost}</td></tr>`;
@@ -625,9 +768,9 @@ function groupByMonth(rows) {
   for (const row of rows) {
     const key = `${row.year}-${String(row.month + 1).padStart(2, "0")}`;
     if (!grouped[key]) {
-      grouped[key] = { label: `${MONTH_NAMES[row.month]} ${row.year}`, cost: 0 };
+      grouped[key] = { label: `${MONTH_NAMES[row.month]} ${row.year}`, cost: null };
     }
-    grouped[key].cost += row.dailyCost;
+    if (isFiniteNumber(row.dailyCost)) grouped[key].cost = (grouped[key].cost ?? 0) + row.dailyCost;
   }
 
   return grouped;
@@ -635,6 +778,18 @@ function groupByMonth(rows) {
 
 function sumBy(rows, field) {
   return rows.reduce((acc, row) => acc + (row[field] || 0), 0);
+}
+
+function formatMoneyTotal(rows, field) {
+  if (!rows.length) return money.format(0);
+  const known = rows.filter((row) => isFiniteNumber(row[field]));
+  if (!known.length) return "-";
+  return `${money.format(sumBy(known, field))}${known.length < rows.length ? " (partiel)" : ""}`;
+}
+
+function formatMoneyAverage(rows, field) {
+  if (!rows.length) return money.format(0);
+  return rows.every((row) => isFiniteNumber(row[field])) ? money.format(sumBy(rows, field) / rows.length) : "-";
 }
 
 function formatDate(date) {
@@ -649,6 +804,12 @@ function round2(value) {
 }
 
 function render() {
+  if (isDesktopApp()) {
+    const tariffFormat = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+    const price = (key) => `${tariffFormat.format(TARIFFS[key])} €`;
+    els.tariffNote.textContent = `Tarifs Tempo TTC appliqués : Bleu HC ${price("hcBlue")}, Bleu HP ${price("hpBlue")}, Blanc HC ${price("hcWhite")}, Blanc HP ${price("hpWhite")}, Rouge HC ${price("hcRed")}, Rouge HP ${price("hpRed")} par kWh.`;
+    els.subscriptionNote.textContent = `Abonnement Tempo : ${money.format(annualSubscriptionTtc)} TTC par an, au prorata des jours importés.`;
+  }
   if (!allRows.length) {
     els.cards.innerHTML = `
       <article class="card">
@@ -693,12 +854,10 @@ function refreshStatus(label = "Donnees chargees") {
   const selectedYear = Number(els.yearSelect.value);
   const rows = isDesktopApp() ? allRows.filter((row) => row.year === selectedYear) : allRows;
   const totalKwh = sumBy(rows, "dailyKwh");
-  const totalCostEnergy = sumBy(rows, "dailyCost");
-  const totalSubscription = sumBy(rows, "dailySubscriptionTtc");
-  const totalCostTtc = sumBy(rows, "dailyTotalTtc");
   applyStatusTheme("info");
   const title = isDesktopApp() ? `${label} - bilan ${selectedYear}` : label;
-  els.status.textContent = `${title}: ${rows.length} jours | ${numberFr.format(totalKwh)} kWh | conso ${money.format(totalCostEnergy)} + abo ${money.format(totalSubscription)} = ${money.format(totalCostTtc)}`;
+  const kwhLabel = `${numberFr.format(totalKwh)} kWh${rows.some((row) => !row.dailyKwhComplete) ? " (partiel)" : ""}`;
+  els.status.textContent = `${title}: ${rows.length} jours | ${kwhLabel} | conso ${formatMoneyTotal(rows, "dailyCost")} + abo ${formatMoneyTotal(rows, "dailySubscriptionTtc")} = ${formatMoneyTotal(rows, "dailyTotalTtc")}`;
 }
 
 async function handleCsvImport(files) {
@@ -779,6 +938,7 @@ function bindUploadInput() {
 
 function bindDesktopFeatures() {
   if (!isDesktopApp()) return;
+  bindSettings();
   els.standardDailyHeader.hidden = true;
   els.desktopDailyHeader.hidden = false;
   els.desktopDailyNote.hidden = false;
@@ -827,6 +987,7 @@ function bindDesktopFeatures() {
 
 async function boot() {
   try {
+    loadContractSettings();
     bindDesktopFeatures();
     allRows = await loadData();
     initSelectors(allRows);

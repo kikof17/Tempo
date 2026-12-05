@@ -18,7 +18,7 @@ function makeRenderer(storage) {
   } };
   const ipcRenderer = { invoke: async () => ({}), on() {} };
   const context = vm.createContext({
-    document, console: { error() {} }, Intl, Date, JSON, Number, Map, Set,
+    document, console: { error() {} }, Intl, Date, JSON, Number, Map, Set, structuredClone,
     localStorage: storage,
     Chart: class { constructor(_element, config) { charts.push(config); } destroy() {} },
     window: {
@@ -254,4 +254,125 @@ test("index repair uses only the preceding calendar day", async () => {
   assert.match(blue, /03\/12\/2026 : HC/);
   assert.doesNotMatch(blue, /01\/12\/2026 : HC/);
   assert.match(blue, /2 kWh/);
+});
+
+test("desktop daily table displays every day of a selected month", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const rows = Array.from({ length: 31 }, (_, index) => renderer.context.enrichRow({
+    date: new Date(2026, 0, index + 1), hcBlueKwh: 1, hpBlueKwh: 1,
+    hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0,
+  }));
+  renderer.context.renderTable(rows);
+  const table = renderer.elements.get("dailyTableBody").innerHTML;
+  assert.equal((table.match(/<tr>/g) || []).length, 31);
+  assert.match(table, /01\/01\/2026/);
+  assert.match(table, /31\/01\/2026/);
+});
+
+test("desktop contract settings persist and recalculate energy and subscription", async () => {
+  const storage = makeStorage();
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  await renderer.context.handleCsvImport([{ text: async () => "a\nb\n01/12/2026;;10;100;5;200;0;0;0;0;0;0;0;0" }]);
+  renderer.context.saveContractSettings({ supplier: "Fournisseur", tempoStartDate: "2026-06-16", annualSubscriptionTtc: 365, tariffs: { hcBlue: 0.2, hpBlue: 0.3, hcWhite: 0.1, hpWhite: 0.2, hcRed: 0.3, hpRed: 0.7 }, previousHcTtc: null, previousHpTtc: null, previousSubscriptionTtc: null });
+  assert.match(renderer.elements.get("cards").innerHTML, /3,50\s*€/);
+  assert.match(renderer.elements.get("cards").innerHTML, /4,50\s*€/);
+  assert.match(renderer.elements.get("tariffNote").textContent, /Bleu HC 0,2000/);
+  const restarted = makeRenderer(storage);
+  await restarted.context.boot();
+  assert.match(restarted.elements.get("cards").innerHTML, /3,50\s*€/);
+  assert.equal(restarted.elements.get("setting-supplier").value, "Fournisseur");
+});
+
+test("pre-Tempo consumption does not use Tempo prices or require color indexes", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n15/06/2026;;8;100;23;200;NC;NC;NC;NC;NC;NC;NC;NC\n16/06/2026;;6;106;25;225;0;0;0;0;0;0;0;0";
+  const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
+  assert.equal(rows[0].beforeTempo, true);
+  assert.equal(rows[0].dailyKwh, 31);
+  assert.equal(rows[0].dailyCost, null);
+  assert.equal(rows[0].dailySubscriptionTtc, null);
+  assert.equal(rows[1].beforeTempo, false);
+  assert.ok(rows[1].dailyCost > 0);
+});
+
+test("pre-Tempo days show uncolored consumption and no invented cost or color warnings", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n15/06/2026;;8;100;23;200;NC;NC;NC;NC;NC;NC;NC;NC";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  renderer.elements.get("yearSelect").value = "2026";
+  renderer.elements.get("monthSelect").value = "5";
+  renderer.context.render();
+  const table = renderer.elements.get("dailyTableBody").innerHTML;
+  assert.match(table, /Avant Tempo/);
+  assert.doesNotMatch(table, /Ordre incertain/);
+  assert.match(table, /31<\/td>/);
+  assert.match(table, /class="daily-total">-<\/td>/);
+  assert.match(renderer.elements.get("colorSummary").innerHTML, /Aucune donnée Tempo/);
+  assert.doesNotMatch(renderer.elements.get("colorSummary").innerHTML, /Données incomplètes/);
+  assert.match(renderer.elements.get("comparisonBody").innerHTML, /8 kWh/);
+  assert.match(renderer.elements.get("comparisonBody").innerHTML, /23 kWh/);
+  assert.match(renderer.elements.get("status").textContent, /conso - \+ abo - = -/);
+});
+
+test("pre-Tempo tariffs are applied only after being supplied", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n15/06/2026;;8;100;23;200;NC;NC;NC;NC;NC;NC;NC;NC\n16/06/2026;;6;106;25;225;0;0;0;0;0;0;0;0";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  assert.match(renderer.elements.get("status").textContent, /partiel/);
+  renderer.context.saveContractSettings({ supplier: "", subscribedPowerKva: 18, tempoStartDate: "2026-06-16", annualSubscriptionTtc: 345.48, tariffs: { hcBlue: 0.1356, hpBlue: 0.1654, hcWhite: 0.1536, hpWhite: 0.1921, hcRed: 0.1615, hpRed: 0.7295 }, previousHcTtc: 0.1, previousHpTtc: 0.2, previousSubscriptionTtc: 365 });
+  const table = renderer.elements.get("dailyTableBody").innerHTML;
+  const oldRow = table.match(/<tr>[^]*?<\/tr>/g).find((row) => row.includes("15/06/2026"));
+  assert.match(oldRow, /Avant Tempo/);
+  assert.match(oldRow, /5,40\s*€/);
+  assert.doesNotMatch(renderer.elements.get("status").textContent, /partiel/);
+  assert.equal(renderer.elements.get("setting-subscribedPowerKva").value, "");
+});
+
+test("invalid saved settings do not prevent imported data from loading", async () => {
+  const storage = makeStorage();
+  storage.setItem("tempo-tracker-contract-settings-v1", "{invalid");
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  assert.match(renderer.elements.get("settingsMessage").textContent, /illisibles/);
+  assert.match(renderer.elements.get("status").textContent, /Aucune donnee/);
+});
+
+test("index repair does not cross the contract change", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n15/06/2026;;1;100;0;0;0;0;0;0;0;0;0;0\n16/06/2026;;NC;105;0;0;0;0;0;0;0;0;0;0\n17/06/2026;;NC;108;0;0;0;0;0;0;0;0;0;0";
+  const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
+  assert.equal(rows[1].hcBlueKwh, null);
+  assert.equal(rows[2].hcBlueKwh, 3);
+});
+
+test("missing Tempo consumption makes totals partial and excludes the unknown cost", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n01/12/2026;;NC;NC;5;200;0;0;0;0;0;0;0;0";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  assert.match(renderer.elements.get("cards").innerHTML, /5 kWh \(partiel\)/);
+  assert.match(renderer.elements.get("status").textContent, /5 kWh \(partiel\)/);
+  assert.match(renderer.elements.get("monthlyChartNote").textContent, /1 jour sans coût complet/);
+  const monthly = renderer.charts.filter((chart) => chart.type === "bar").at(-1);
+  assert.equal(monthly.data.datasets[0].data[0], null);
+});
+
+test("invalid contract settings do not replace saved prices", async () => {
+  const storage = makeStorage();
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  const settings = { supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", annualSubscriptionTtc: 365, tariffs: { hcBlue: 0.2, hpBlue: 0.3, hcWhite: 0.1, hpWhite: 0.2, hcRed: 0.3, hpRed: 0.7 }, previousHcTtc: null, previousHpTtc: null, previousSubscriptionTtc: null };
+  renderer.context.saveContractSettings(settings);
+  assert.throws(() => renderer.context.saveContractSettings({ ...settings, tempoStartDate: "2026-02-31" }));
+  assert.throws(() => renderer.context.saveContractSettings({ ...settings, tariffs: { ...settings.tariffs, hcBlue: -1 } }));
+  const restarted = makeRenderer(storage);
+  await restarted.context.boot();
+  assert.equal(restarted.elements.get("setting-tempoStartDate").value, "2026-06-16");
+  assert.equal(restarted.elements.get("setting-hcBlue").value, 0.2);
 });
