@@ -666,18 +666,21 @@ test("the last valid contract configuration is saved and recovered if current da
   assert.match(restarted.elements.get("settingsMessage").textContent, /sauvegarde valide/);
 });
 
-test("import can replace only prior periods without modifying Tempo or supplier", async () => {
+test("import replaces supplied periods and keeps absent period types and supplier", async () => {
   const renderer = makeRenderer(makeStorage());
   await renderer.context.boot();
   const current = renderer.context.normalizeContractSettings({ supplier: "Exemple", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [{ startDate: "2026-06-16", endDate: null, tariffs: { hcBlue: 0.1, hpBlue: 0.2, hcWhite: 0.3, hpWhite: 0.4, hcRed: 0.5, hpRed: 0.6 }, annualSubscriptionTtc: 365 }], previousPeriods: [{ startDate: "0001-01-01", endDate: null, hcTtc: 0.1, hpTtc: 0.2, annualSubscriptionTtc: 300 }] });
   const imported = { tempoPeriods: [], previousPeriods: [{ startDate: "2023-01-01", endDate: "2026-06-15", hcTtc: 0.15, hpTtc: 0.25, annualSubscriptionTtc: 400 }] };
-  assert.throws(() => renderer.context.mergeImportedPeriods(current, imported, false));
-  const result = renderer.context.mergeImportedPeriods(current, imported, true);
+  const result = renderer.context.mergeImportedPeriods(current, imported);
   assert.equal(result.supplier, "Exemple");
   assert.equal(result.tempoPeriods[0].tariffs.hcBlue, 0.1);
   assert.equal(result.previousPeriods[0].hcTtc, 0.15);
   assert.equal(current.previousPeriods[0].hcTtc, 0.1);
-  assert.throws(() => renderer.context.mergeImportedPeriods(current, { tempoPeriods: [], previousPeriods: [] }, true));
+  assert.throws(() => renderer.context.mergeImportedPeriods(current, { tempoPeriods: [], previousPeriods: [] }));
+  const tempo = { ...current.tempoPeriods[0], tariffs: { ...current.tempoPeriods[0].tariffs, hcBlue: 0.9 } };
+  const complete = renderer.context.mergeImportedPeriods(current, { tempoPeriods: [tempo], previousPeriods: imported.previousPeriods });
+  assert.equal(complete.tempoPeriods[0].tariffs.hcBlue, 0.9);
+  assert.equal(complete.previousPeriods[0].hcTtc, 0.15);
 });
 
 test("a failed backup does not overwrite the current contract configuration", async () => {

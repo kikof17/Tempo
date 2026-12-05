@@ -248,16 +248,16 @@ function saveContractSettings(settings) {
   refreshStatus();
 }
 
-function mergeImportedPeriods(current, imported, replacePrevious) {
+function mergeImportedPeriods(current, imported) {
   if (!imported || typeof imported !== "object" || Array.isArray(imported)) throw new Error("Fichier de périodes invalide.");
   const tempoPeriods = imported.tempoPeriods ?? [];
   const previousPeriods = imported.previousPeriods ?? [];
   if (!Array.isArray(tempoPeriods) || !Array.isArray(previousPeriods)) throw new Error("Fichier de périodes invalide.");
-  if (replacePrevious && (!previousPeriods.length || tempoPeriods.length)) throw new Error("Le remplacement exige uniquement des périodes avant Tempo.");
+  if (!tempoPeriods.length && !previousPeriods.length) throw new Error("Aucune période à importer.");
   const combined = normalizeContractSettings({
     ...current,
-    tempoPeriods: [...current.tempoPeriods, ...tempoPeriods],
-    previousPeriods: replacePrevious ? previousPeriods : [...current.previousPeriods, ...previousPeriods],
+    tempoPeriods: tempoPeriods.length ? tempoPeriods : current.tempoPeriods,
+    previousPeriods: previousPeriods.length ? previousPeriods : current.previousPeriods,
   });
   validateContractSettings(combined);
   return combined;
@@ -469,13 +469,13 @@ function bindSettings() {
     try {
       const imported = JSON.parse(await file.text());
       if (unresolvedConversion()) throw new Error("Conversion incomplète.");
-      const draft = mergeImportedPeriods(readSettingsForm(), imported, document.getElementById("periodImportMode").value === "replacePrevious");
+      const draft = mergeImportedPeriods(readSettingsForm(), imported);
       localStorage.setItem(SETTINGS_DRAFT_KEY, JSON.stringify(draft));
       populateSettingsForm(draft);
       importDraftActive = true;
       els.settingsMessage.textContent = "Brouillon importé et conservé sur cet appareil. Cliquez sur Enregistrer pour appliquer les tarifs.";
     } catch (error) {
-      els.settingsMessage.textContent = "Import impossible : vérifiez le fichier, les périodes qui se chevauchent ou le mode de remplacement. Aucun réglage enregistré n'a été modifié.";
+      els.settingsMessage.textContent = "Import impossible : vérifiez le fichier et les périodes qui se chevauchent. Aucun réglage enregistré n'a été modifié.";
     } finally {
       event.target.value = "";
     }
