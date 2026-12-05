@@ -11,6 +11,7 @@ const mainSource = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8"
 
 function makeRenderer(storage) {
   const elements = new Map();
+  const charts = [];
   const document = { getElementById(id) {
     if (!elements.has(id)) elements.set(id, { value: id === "monthSelect" ? "all" : "", innerHTML: "", textContent: "", style: {}, addEventListener() {} });
     return elements.get(id);
@@ -19,7 +20,7 @@ function makeRenderer(storage) {
   const context = vm.createContext({
     document, console: { error() {} }, Intl, Date, JSON, Number, Map, Set,
     localStorage: storage,
-    Chart: class { destroy() {} },
+    Chart: class { constructor(_element, config) { charts.push(config); } destroy() {} },
     window: {
       location: { protocol: "file:", href: pathToFileURL(path.join(__dirname, "..", "index.html")).href },
       process: { versions: { electron: "37" } },
@@ -31,13 +32,22 @@ function makeRenderer(storage) {
     },
   });
   vm.runInContext(appSource, context);
-  return { context, elements };
+  return { context, elements, charts };
 }
 
 function makeStorage() {
   const values = new Map();
   return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
 }
+
+test("monthly chart sorts months chronologically across years", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const rows = [new Date(2026, 11, 1), new Date(2026, 0, 1), new Date(2025, 11, 1), new Date(2026, 7, 1)]
+    .map((date) => renderer.context.enrichRow({ date }));
+  renderer.context.renderMonthlyChart(rows);
+  assert.deepEqual(Array.from(renderer.charts.at(-1).data.labels), ["Decembre 2025", "Janvier 2026", "Aout 2026", "Decembre 2026"]);
+});
 
 test("imports survive restart, retain dates and respect HC/HP filters", async () => {
   const storage = makeStorage();
@@ -91,7 +101,7 @@ test("GitHub version check handles newer, current, absent and unavailable releas
   assert.match((await handlers["check-for-updates"]()).message, /Impossible/);
 });
 
-test("daily table has one row per date with color columns and complete totals", async () => {
+test("daily table compacts colors while preserving missing values and totals", async () => {
   const renderer = makeRenderer(makeStorage());
   await renderer.context.boot();
   const csv = "a\nb\n08/11/2026;;10;100;5;200;2;10;3;20;0;0;0;0\n09/11/2026;;0;100;0;200;0;10;0;20;1;1;NC;0";
@@ -100,19 +110,25 @@ test("daily table has one row per date with color columns and complete totals", 
   assert.equal((table.match(/<tr>/g) || []).length, 2);
   const row = table.match(/<tr>[^]*?<\/tr>/g).find((entry) => entry.includes("08/11/2026"));
   const cells = [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]);
-  assert.equal(cells.length, 21);
-  assert.deepEqual([cells[1], cells[2], cells[3], cells[7], cells[8], cells[9]], ["10", "2", "0", "5", "3", "0"]);
-  assert.match(cells[4], /1,36\s*€/);
-  assert.match(cells[11], /0,58\s*€/);
-  assert.equal(cells[13], "15");
-  assert.equal(cells[14], "5");
-  assert.equal(cells[19], "20");
-  assert.match(cells[20], /3,07\s*€/);
+  assert.equal(cells.length, 15);
+  assert.match(cells[0], /Bleu.*Blanc/);
+  assert.deepEqual([cells[1], cells[2], cells[5], cells[6]], ["10", "2", "5", "3"]);
+  assert.match(cells[3], /1,36\s*€/);
+  assert.match(cells[8], /0,58\s*€/);
+  assert.equal(cells[9], "15");
+  assert.equal(cells[10], "5");
+  assert.equal(cells[13], "20");
+  assert.match(cells[14], /3,07\s*€/);
   renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 10), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 1, hpRedKwh: null })]);
   const partial = [...renderer.elements.get("dailyTableBody").innerHTML.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]);
-  assert.deepEqual([partial[9], partial[12], partial[15], partial[18], partial[19], partial[20]], ["-", "-", "-", "-", "-", "-"]);
+  assert.deepEqual([partial[5], partial[7], partial[9], partial[11], partial[13], partial[14]], ["-", "-", "-", "-", "-", "-"]);
   renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 11), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 })]);
   assert.match(renderer.elements.get("dailyTableBody").innerHTML, /class="daily-total">0<\/td>/);
+  renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 12), hcBlueKwh: 1, hpBlueKwh: 0, hcWhiteKwh: 1, hpWhiteKwh: 0, hcRedKwh: 1, hpRedKwh: 0 })]);
+  const threeColors = renderer.elements.get("dailyTableBody").innerHTML;
+  assert.equal((threeColors.match(/<td\b/g) || []).length, 21);
+  assert.match(threeColors, /Bleu.*Blanc.*Rouge/);
+  assert.equal(renderer.elements.get("dailyGroupHcKwh").colSpan, 3);
 });
 
 test("desktop updater downloads with progress and installs only after confirmation", async () => {

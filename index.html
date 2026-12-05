@@ -104,29 +104,21 @@
                 <th>Répartition</th>
               </tr>
               <tr id="desktopDailyHeader" hidden>
-                <th rowspan="2" class="daily-date">Date</th>
-                <th colspan="3" scope="colgroup">Conso HC (kWh)</th>
-                <th colspan="3" scope="colgroup">Coût HC (€)</th>
-                <th colspan="3" scope="colgroup">Conso HP (kWh)</th>
-                <th colspan="3" scope="colgroup">Coût HP (€)</th>
-                <th colspan="3" scope="colgroup">Sous-total conso (kWh)</th>
-                <th colspan="3" scope="colgroup">Sous-total (€)</th>
-                <th rowspan="2" class="daily-total">Conso totale (kWh)</th>
-                <th rowspan="2" class="daily-total">Coût total (€)</th>
-              </tr>
-              <tr id="desktopDailyColors" hidden>
-                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
-                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
-                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
-                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
-                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
-                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
+                <th class="daily-date">Date</th>
+                <th id="dailyGroupHcKwh" colspan="2" scope="colgroup">Conso HC (kWh)</th>
+                <th id="dailyGroupHcCost" colspan="2" scope="colgroup">Coût HC (€)</th>
+                <th id="dailyGroupHpKwh" colspan="2" scope="colgroup">Conso HP (kWh)</th>
+                <th id="dailyGroupHpCost" colspan="2" scope="colgroup">Coût HP (€)</th>
+                <th id="dailyGroupSubtotalKwh" colspan="2" scope="colgroup">Sous-total conso (kWh)</th>
+                <th id="dailyGroupSubtotalCost" colspan="2" scope="colgroup">Sous-total (€)</th>
+                <th class="daily-total">Conso totale (kWh)</th>
+                <th class="daily-total">Coût total (€)</th>
               </tr>
             </thead>
             <tbody id="dailyTableBody"></tbody>
           </table>
         </div>
-        <p class="comparison-note" id="desktopDailyNote" hidden>Coûts de l'énergie hors abonnement. Un tiret indique une donnée indisponible. Le total est calculé avant arrondi.</p>
+        <p class="comparison-note" id="desktopDailyNote" hidden>Les couleurs sous la date suivent l'ordre des cellules. Coûts hors abonnement. Un tiret indique une donnée indisponible ; le total est calculé avant arrondi.</p>
       </section>
 
       <section class="panel note">

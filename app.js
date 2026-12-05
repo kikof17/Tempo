@@ -52,7 +52,6 @@ const els = {
   updateStatus: document.getElementById("updateStatus"),
   standardDailyHeader: document.getElementById("standardDailyHeader"),
   desktopDailyHeader: document.getElementById("desktopDailyHeader"),
-  desktopDailyColors: document.getElementById("desktopDailyColors"),
   desktopDailyNote: document.getElementById("desktopDailyNote"),
   desktopColors: document.getElementById("desktopColors"),
   colorSummary: document.getElementById("colorSummary"),
@@ -491,8 +490,9 @@ function renderDailyChart(rows) {
 
 function renderMonthlyChart(rows) {
   const byMonth = groupByMonth(rows);
-  const labels = Object.keys(byMonth).sort();
-  const data = labels.map((key) => byMonth[key].cost);
+  const keys = Object.keys(byMonth).sort();
+  const labels = keys.map((key) => byMonth[key].label);
+  const data = keys.map((key) => byMonth[key].cost);
 
   if (monthlyChart) {
     monthlyChart.destroy();
@@ -528,29 +528,44 @@ function renderTable(rows) {
 
   if (isDesktopApp()) {
     const colors = [
-      ["blue", "hcBlue", "hpBlue"],
-      ["white", "hcWhite", "hpWhite"],
-      ["red", "hcRed", "hpRed"],
+      ["blue", "Bleu", "hcBlue", "hpBlue"],
+      ["white", "Blanc", "hcWhite", "hpWhite"],
+      ["red", "Rouge", "hcRed", "hpRed"],
     ];
-    els.tableBody.innerHTML = displayRows.map((row) => {
-      const values = colors.map(([color, hc, hp]) => {
+    const tableRows = displayRows.map((row) => {
+      const values = colors.map(([color, label, hc, hp]) => {
         const hcKwh = row[`${hc}Kwh`];
         const hpKwh = row[`${hp}Kwh`];
         const hcCost = isFiniteNumber(hcKwh) ? hcKwh * TARIFFS[hc] : null;
         const hpCost = isFiniteNumber(hpKwh) ? hpKwh * TARIFFS[hp] : null;
         const complete = isFiniteNumber(hcKwh) && isFiniteNumber(hpKwh);
-        return { color, hcKwh, hpKwh, hcCost, hpCost, subtotalKwh: complete ? hcKwh + hpKwh : null, subtotalCost: complete ? hcCost + hpCost : null };
+        return { color, label, hcKwh, hpKwh, hcCost, hpCost, subtotalKwh: complete ? hcKwh + hpKwh : null, subtotalCost: complete ? hcCost + hpCost : null };
       });
+      const active = values.filter((value) => !isFiniteNumber(value.hcKwh) || !isFiniteNumber(value.hpKwh) || value.hcKwh !== 0 || value.hpKwh !== 0);
+      return { row, values, active };
+    });
+    const slots = Math.max(2, ...tableRows.map(({ active }) => active.length));
+    ["HcKwh", "HcCost", "HpKwh", "HpCost", "SubtotalKwh", "SubtotalCost"].forEach((group) => {
+      document.getElementById(`dailyGroup${group}`).colSpan = slots;
+    });
+    if (!tableRows.length) {
+      els.tableBody.innerHTML = `<tr><td colspan="${slots * 6 + 3}">Aucune donnée pour cette période.</td></tr>`;
+      return;
+    }
+    els.tableBody.innerHTML = tableRows.map(({ row, values, active }) => {
       const fields = ["hcKwh", "hcCost", "hpKwh", "hpCost", "subtotalKwh", "subtotalCost"];
-      const cells = fields.map((field) => values.map((value) => {
+      const cells = fields.map((field) => Array.from({ length: slots }, (_, index) => {
+        const value = active[index];
+        if (!value) return '<td class="daily-empty"></td>';
         const amount = value[field];
-        const formatted = isFiniteNumber(amount) ? (field.endsWith("Cost") || field === "hcCost" || field === "hpCost" ? money.format(amount) : numberFr.format(amount)) : "-";
-        return `<td class="daily-${value.color}">${formatted}</td>`;
+        const formatted = isFiniteNumber(amount) ? (field.endsWith("Cost") ? money.format(amount) : numberFr.format(amount)) : "-";
+        return `<td class="daily-${value.color}" title="${value.label}">${formatted}</td>`;
       }).join("")).join("");
       const complete = values.every((value) => isFiniteNumber(value.subtotalKwh));
       const totalKwh = complete ? numberFr.format(values.reduce((sum, value) => sum + value.subtotalKwh, 0)) : "-";
       const totalCost = complete ? money.format(values.reduce((sum, value) => sum + value.subtotalCost, 0)) : "-";
-      return `<tr><td class="daily-date">${formatDate(row.date)}</td>${cells}<td class="daily-total">${totalKwh}</td><td class="daily-total">${totalCost}</td></tr>`;
+      const colorLabels = active.map((value) => `<span class="daily-key daily-${value.color}">${value.label}</span>`).join("");
+      return `<tr><td class="daily-date">${formatDate(row.date)}<div class="daily-color-keys">${colorLabels}</div></td>${cells}<td class="daily-total">${totalKwh}</td><td class="daily-total">${totalCost}</td></tr>`;
     }).join("");
     return;
   }
@@ -595,9 +610,9 @@ function groupByMonth(rows) {
   const grouped = {};
 
   for (const row of rows) {
-    const key = `${MONTH_NAMES[row.month]} ${row.year}`;
+    const key = `${row.year}-${String(row.month + 1).padStart(2, "0")}`;
     if (!grouped[key]) {
-      grouped[key] = { cost: 0 };
+      grouped[key] = { label: `${MONTH_NAMES[row.month]} ${row.year}`, cost: 0 };
     }
     grouped[key].cost += row.dailyCost;
   }
@@ -628,7 +643,7 @@ function render() {
         <p>Aucune donnee chargee</p>
       </article>
     `;
-    els.tableBody.innerHTML = `<tr><td colspan="${isDesktopApp() ? 21 : 5}">Importe un export CSV pour commencer.</td></tr>`;
+    els.tableBody.innerHTML = `<tr><td colspan="${isDesktopApp() ? 15 : 5}">Importe un export CSV pour commencer.</td></tr>`;
     if (isDesktopApp()) {
       renderComparison([]);
       renderColorSummary([]);
@@ -753,7 +768,6 @@ function bindDesktopFeatures() {
   if (!isDesktopApp()) return;
   els.standardDailyHeader.hidden = true;
   els.desktopDailyHeader.hidden = false;
-  els.desktopDailyColors.hidden = false;
   els.desktopDailyNote.hidden = false;
   els.comparison.hidden = false;
   els.desktopColors.hidden = false;

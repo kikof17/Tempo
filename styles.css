@@ -291,6 +291,7 @@ th {
 .daily-blue { background: #e7f2fc; }
 .daily-white { background: #f1f3f4; }
 .daily-red { background: #fbeae7; }
+.daily-empty { min-width: 54px; border-right: 1px solid #e4efec; }
 .daily-total { min-width: 80px; background: #f7faf9; font-weight: 700; }
 
 .daily-date {
@@ -305,13 +306,26 @@ th {
 
 th.daily-date { z-index: 2; }
 
+.daily-color-keys {
+  display: flex;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.daily-key {
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+
 #dailyTable:has(#desktopDailyHeader:not([hidden])) th,
 #dailyTable:has(#desktopDailyHeader:not([hidden])) td {
   padding: 8px 6px;
   font-size: 0.82rem;
 }
 
-#desktopDailyHeader th:not(.daily-date), #desktopDailyColors th {
+#desktopDailyHeader th:not(.daily-date) {
   text-align: center;
 }
 
