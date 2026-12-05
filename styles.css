@@ -89,6 +89,17 @@ h1 {
   gap: 6px;
 }
 
+.upload-control {
+  min-width: min(100%, 390px);
+}
+
+.upload-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 select {
   border: 1px solid #c5d8d2;
   border-radius: 10px;
@@ -96,6 +107,75 @@ select {
   font: inherit;
   min-width: 180px;
   background: #fdfefe;
+}
+
+input[type="file"] {
+  border: 1px dashed #93b8ad;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+  background: #f7fcfa;
+}
+
+#importBtn {
+  border: 1px solid #148965;
+  background: #1f9d77;
+  color: #ffffff;
+  border-radius: 10px;
+  padding: 9px 16px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#importBtn:disabled {
+  background: #c0d8cf;
+  border-color: #a8c8bd;
+  cursor: not-allowed;
+}
+
+.upload-selected {
+  margin: 0;
+  color: #2d5c54;
+  font-size: 0.84rem;
+}
+
+.upload-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.update-bar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-bar button {
+  border: 1px solid #148965;
+  background: #fff;
+  color: #15604a;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.update-bar button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.update-bar span, .comparison-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.comparison-note {
+  margin: 12px 0 0;
 }
 
 .cards {
@@ -131,6 +211,16 @@ select {
   gap: 16px;
 }
 
+.chart-wrap {
+  position: relative;
+  height: 320px;
+}
+
+.chart-wrap canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
 h2 {
   margin: 0 0 12px;
   font-size: 1.05rem;
@@ -160,6 +250,21 @@ th {
   letter-spacing: 0.03em;
 }
 
+.day-color {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.day-color-blue { background: #dceeff; color: #15518a; }
+.day-color-white { background: #edf0f1; color: #344b55; }
+.day-color-red { background: #ffe4dc; color: #8b2c14; }
+.day-color-unknown { background: #edf0f1; color: #344b55; }
+
 .note p {
   margin: 8px 0;
   color: #304f59;
@@ -168,6 +273,10 @@ th {
 @media (max-width: 900px) {
   .grid-two {
     grid-template-columns: 1fr;
+  }
+
+  .chart-wrap {
+    height: 280px;
   }
 
   .hero {

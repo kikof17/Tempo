@@ -7,6 +7,9 @@ const TARIFFS = {
   hpRed: 0.7295,
 };
 
+const ANNUAL_SUBSCRIPTION_TTC = 345.48;
+const IMPORT_STORAGE_KEY = "tempo-tracker-imported-rows-v1";
+
 const MONTH_NAMES = [
   "Janvier",
   "Fevrier",
@@ -37,33 +40,103 @@ const els = {
   cards: document.getElementById("cards"),
   yearSelect: document.getElementById("yearSelect"),
   monthSelect: document.getElementById("monthSelect"),
+  csvInput: document.getElementById("csvInput"),
+  importBtn: document.getElementById("importBtn"),
+  uploadSelected: document.getElementById("uploadSelected"),
   tableBody: document.getElementById("dailyTableBody"),
+  comparison: document.getElementById("desktopComparison"),
+  comparisonBody: document.getElementById("comparisonBody"),
+  desktopUpdates: document.getElementById("desktopUpdates"),
+  checkUpdatesBtn: document.getElementById("checkUpdatesBtn"),
+  openReleaseBtn: document.getElementById("openReleaseBtn"),
+  updateStatus: document.getElementById("updateStatus"),
+  standardDailyHeader: document.getElementById("standardDailyHeader"),
+  desktopDailyHeader: document.getElementById("desktopDailyHeader"),
+  desktopDailyNote: document.getElementById("desktopDailyNote"),
 };
 
 let dailyChart;
 let monthlyChart;
 let allRows = [];
+let sourceRows = [];
+let selectorsBound = false;
+let pendingFiles = [];
 
-async function loadData() {
-  const manifestRes = await fetch("data/manifest.json");
-  if (!manifestRes.ok) {
-    throw new Error("Impossible de charger data/manifest.json");
+function applyStatusTheme(theme = "info") {
+  if (!els.status) {
+    return;
   }
 
-  const manifest = await manifestRes.json();
+  if (theme === "error") {
+    els.status.style.background = "#ffe9e3";
+    els.status.style.borderColor = "#ffc7b8";
+    els.status.style.color = "#82240b";
+    return;
+  }
+
+  els.status.style.background = "#d9f4eb";
+  els.status.style.borderColor = "#b5e8d5";
+  els.status.style.color = "#15604a";
+}
+
+function isFileProtocol() {
+  return window.location.protocol === "file:";
+}
+
+function isDesktopApp() {
+  return Boolean(window.process?.versions?.electron);
+}
+
+function loadImportedRows() {
+  if (!isDesktopApp()) return [];
+  const saved = localStorage.getItem(IMPORT_STORAGE_KEY);
+  if (!saved) return [];
+  const rows = JSON.parse(saved);
+  if (!Array.isArray(rows)) throw new Error("Historique sauvegarde invalide.");
+  return rows.map((row) => {
+    if (typeof row.isoDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.isoDate)) {
+      throw new Error("Date invalide dans l'historique sauvegarde.");
+    }
+    const [year, month, day] = row.isoDate.split("-").map(Number);
+    return { ...row, date: new Date(year, month - 1, day) };
+  });
+}
+
+async function readTextFile(pathname) {
+  if (!isFileProtocol()) {
+    const res = await fetch(pathname);
+    if (!res.ok) {
+      throw new Error(`Impossible de charger ${pathname}`);
+    }
+    return res.text();
+  }
+
+  if (typeof window.require !== "function") {
+    throw new Error("Mode fichier detecte, mais Node.js n'est pas accessible.");
+  }
+
+  const fs = window.require("fs");
+  const path = window.require("path");
+  const nodeUrl = window.require("url");
+  const currentFilePath = nodeUrl.fileURLToPath(window.location.href);
+  const basePath = path.dirname(currentFilePath);
+  const fullPath = path.join(basePath, pathname);
+  return fs.promises.readFile(fullPath, "utf-8");
+}
+
+async function loadData() {
+  const manifestText = await readTextFile("data/manifest.json");
+  const manifest = JSON.parse(manifestText);
   const files = manifest.files || [];
 
   const rawRows = [];
   for (const file of files) {
-    const res = await fetch(`data/raw/${file}`);
-    if (!res.ok) {
-      throw new Error(`Impossible de charger le fichier ${file}`);
-    }
-    const text = await res.text();
+    const text = await readTextFile(`data/raw/${file}`);
     rawRows.push(...parseCsv(text));
   }
 
-  const merged = mergeAndRepairRows(rawRows);
+  sourceRows = rawRows.concat(loadImportedRows());
+  const merged = mergeAndRepairRows(sourceRows);
   return merged.sort((a, b) => a.date - b.date);
 }
 
@@ -194,13 +267,23 @@ function enrichRow(row) {
     (row.hcRedKwh || 0) * TARIFFS.hcRed +
     (row.hpRedKwh || 0) * TARIFFS.hpRed;
 
+  const daysInYear = isLeapYear(row.date.getFullYear()) ? 366 : 365;
+  const dailySubscriptionTtc = ANNUAL_SUBSCRIPTION_TTC / daysInYear;
+  const dailyTotalTtc = dailyCost + dailySubscriptionTtc;
+
   return {
     ...row,
     dailyKwh,
     dailyCost,
+    dailySubscriptionTtc,
+    dailyTotalTtc,
     year: row.date.getFullYear(),
     month: row.date.getMonth(),
   };
+}
+
+function isLeapYear(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
 function parseMaybeNumber(value) {
@@ -244,7 +327,15 @@ function isFiniteNumber(value) {
 }
 
 function initSelectors(rows) {
+  const previousYear = Number(els.yearSelect.value);
+  const previousMonth = els.monthSelect.value || "all";
   const years = [...new Set(rows.map((r) => r.year))].sort((a, b) => a - b);
+
+  if (!years.length) {
+    els.yearSelect.innerHTML = "";
+    els.monthSelect.innerHTML = '<option value="all">Tous</option>';
+    return;
+  }
 
   els.yearSelect.innerHTML = years
     .map((year) => `<option value="${year}">${year}</option>`)
@@ -255,11 +346,19 @@ function initSelectors(rows) {
     ...MONTH_NAMES.map((name, month) => `<option value="${month}">${name}</option>`),
   ].join("");
 
-  els.yearSelect.value = String(years[years.length - 1]);
-  els.monthSelect.value = "all";
+  const nextYear = years.includes(previousYear) ? previousYear : years[years.length - 1];
+  els.yearSelect.value = String(nextYear);
+  els.monthSelect.value = previousMonth;
 
-  els.yearSelect.addEventListener("change", render);
-  els.monthSelect.addEventListener("change", render);
+  if (!MONTH_NAMES.map((_, month) => String(month)).includes(els.monthSelect.value) && els.monthSelect.value !== "all") {
+    els.monthSelect.value = "all";
+  }
+
+  if (!selectorsBound) {
+    els.yearSelect.addEventListener("change", render);
+    els.monthSelect.addEventListener("change", render);
+    selectorsBound = true;
+  }
 }
 
 function getFilteredRows() {
@@ -281,17 +380,23 @@ function getFilteredRows() {
 
 function renderCards(rows) {
   const totalKwh = sumBy(rows, "dailyKwh");
-  const totalCost = sumBy(rows, "dailyCost");
+  const totalCostEnergy = sumBy(rows, "dailyCost");
+  const totalSubscription = sumBy(rows, "dailySubscriptionTtc");
+  const totalCostTtc = sumBy(rows, "dailyTotalTtc");
   const dayCount = rows.length;
-  const avgCost = dayCount ? totalCost / dayCount : 0;
+  const avgCostEnergy = dayCount ? totalCostEnergy / dayCount : 0;
+  const avgCostTtc = dayCount ? totalCostTtc / dayCount : 0;
   const avgKwh = dayCount ? totalKwh / dayCount : 0;
 
   const cards = [
     ["Jours", `${dayCount}`],
     ["Conso totale", `${numberFr.format(totalKwh)} kWh`],
-    ["Cout total", money.format(totalCost)],
+    ["Cout conso", money.format(totalCostEnergy)],
+    ["Abonnement (prorata)", money.format(totalSubscription)],
+    ["Cout total TTC", money.format(totalCostTtc)],
     ["Conso moyenne/jour", `${numberFr.format(avgKwh)} kWh`],
-    ["Cout moyen/jour", money.format(avgCost)],
+    ["Cout conso moyen/jour", money.format(avgCostEnergy)],
+    ["Cout TTC moyen/jour", money.format(avgCostTtc)],
   ];
 
   els.cards.innerHTML = cards
@@ -300,6 +405,20 @@ function renderCards(rows) {
         `<article class="card"><h3>${title}</h3><p>${value}</p></article>`,
     )
     .join("");
+}
+
+function renderComparison(rows) {
+  const slots = [
+    ["Heures creuses", ["hcBlue", "hcWhite", "hcRed"]],
+    ["Heures pleines", ["hpBlue", "hpWhite", "hpRed"]],
+  ];
+  const totalKwh = sumBy(rows, "dailyKwh");
+  const priceFormat = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  els.comparisonBody.innerHTML = slots.map(([label, keys]) => {
+    const kwh = keys.reduce((total, key) => total + sumBy(rows, `${key}Kwh`), 0);
+    const cost = keys.reduce((total, key) => total + sumBy(rows, `${key}Kwh`) * TARIFFS[key], 0);
+    return `<tr><td>${label}</td><td>${numberFr.format(kwh)} kWh</td><td>${totalKwh ? numberFr.format(kwh / totalKwh * 100) + " %" : "-"}</td><td>${money.format(cost)}</td><td>${kwh ? priceFormat.format(cost / kwh) + " €/kWh" : "-"}</td></tr>`;
+  }).join("");
 }
 
 function renderDailyChart(rows) {
@@ -389,6 +508,42 @@ function renderMonthlyChart(rows) {
 function renderTable(rows) {
   const displayRows = [...rows].sort((a, b) => b.date - a.date).slice(0, 20);
 
+  if (isDesktopApp()) {
+    const colors = [
+      ["Bleu", "blue", "hcBlue", "hpBlue"],
+      ["Blanc", "white", "hcWhite", "hpWhite"],
+      ["Rouge", "red", "hcRed", "hpRed"],
+    ];
+    els.tableBody.innerHTML = displayRows.map((row) => {
+      const activeColors = colors.filter(([, , hc, hp]) => (row[`${hc}Kwh`] || 0) > 0 || (row[`${hp}Kwh`] || 0) > 0);
+      if (!activeColors.length) {
+        const allZero = colors.every(([, , hc, hp]) => row[`${hc}Kwh`] === 0 && row[`${hp}Kwh`] === 0);
+        if (allZero) {
+          return `<tr><td>${formatDate(row.date)}<span class="day-color day-color-unknown">Indéterminée</span></td><td>0</td><td>${money.format(0)}</td><td>0</td><td>${money.format(0)}</td><td>0</td><td>${money.format(0)}</td></tr>`;
+        }
+        return `<tr><td>${formatDate(row.date)}<span class="day-color day-color-unknown">Indéterminée</span></td><td colspan="6">Données de couleur indisponibles</td></tr>`;
+      }
+      return activeColors.map(([label, color, hc, hp]) => {
+        const hcKwh = row[`${hc}Kwh`];
+        const hpKwh = row[`${hp}Kwh`];
+        const hasHc = isFiniteNumber(hcKwh);
+        const hasHp = isFiniteNumber(hpKwh);
+        const hcCost = hasHc ? hcKwh * TARIFFS[hc] : null;
+        const hpCost = hasHp ? hpKwh * TARIFFS[hp] : null;
+        return `<tr>
+          <td>${formatDate(row.date)}<span class="day-color day-color-${color}">${label}</span></td>
+          <td>${hasHc ? numberFr.format(hcKwh) : "-"}</td>
+          <td>${hasHc ? money.format(hcCost) : "-"}</td>
+          <td>${hasHp ? numberFr.format(hpKwh) : "-"}</td>
+          <td>${hasHp ? money.format(hpCost) : "-"}</td>
+          <td>${hasHc && hasHp ? numberFr.format(hcKwh + hpKwh) : "-"}</td>
+          <td>${hasHc && hasHp ? money.format(hcCost + hpCost) : "-"}</td>
+        </tr>`;
+      }).join("");
+    }).join("");
+    return;
+  }
+
   els.tableBody.innerHTML = displayRows
     .map((row) => {
       const split = describeSplit(row);
@@ -397,6 +552,7 @@ function renderTable(rows) {
           <td>${formatDate(row.date)}</td>
           <td>${numberFr.format(row.dailyKwh)}</td>
           <td>${money.format(row.dailyCost)}</td>
+          <td>${money.format(row.dailyTotalTtc)}</td>
           <td>${split}</td>
         </tr>
       `;
@@ -454,8 +610,21 @@ function round2(value) {
 }
 
 function render() {
+  if (!allRows.length) {
+    els.cards.innerHTML = `
+      <article class="card">
+        <h3>Etat</h3>
+        <p>Aucune donnee chargee</p>
+      </article>
+    `;
+    els.tableBody.innerHTML = `<tr><td colspan="${isDesktopApp() ? 7 : 5}">Importe un export CSV pour commencer.</td></tr>`;
+    if (isDesktopApp()) renderComparison([]);
+    return;
+  }
+
   const rows = getFilteredRows();
   renderCards(rows);
+  if (isDesktopApp()) renderComparison(rows);
   renderDailyChart(rows);
 
   // Le graphe mensuel est pertinent quand on regarde l'annee complete.
@@ -468,21 +637,134 @@ function render() {
   renderTable(rows);
 }
 
+function refreshStatus(label = "Donnees chargees") {
+  if (!allRows.length) {
+    applyStatusTheme("info");
+    els.status.textContent = "Aucune donnee dans l'application. Importe tes exports CSV pour commencer.";
+    return;
+  }
+
+  const totalKwh = sumBy(allRows, "dailyKwh");
+  const totalCostEnergy = sumBy(allRows, "dailyCost");
+  const totalSubscription = sumBy(allRows, "dailySubscriptionTtc");
+  const totalCostTtc = sumBy(allRows, "dailyTotalTtc");
+  applyStatusTheme("info");
+  els.status.textContent = `${label}: ${allRows.length} jours | ${numberFr.format(totalKwh)} kWh | conso ${money.format(totalCostEnergy)} + abo ${money.format(totalSubscription)} = ${money.format(totalCostTtc)}`;
+}
+
+async function handleCsvImport(files) {
+  if (!files.length) {
+    els.status.textContent = "Selectionne au moins un fichier puis clique sur Importer.";
+    return;
+  }
+
+  let importedRows = [];
+  try {
+    els.status.textContent = `Import de ${files.length} fichier(s) en cours...`;
+
+    for (const file of files) {
+      const text = await file.text();
+      importedRows = importedRows.concat(parseCsv(text));
+    }
+
+    if (!importedRows.length) {
+      els.status.textContent = "Aucune ligne exploitable trouvee dans les fichiers importes.";
+      return;
+    }
+
+    if (isDesktopApp()) {
+      const savedRows = loadImportedRows().concat(importedRows);
+      localStorage.setItem(IMPORT_STORAGE_KEY, JSON.stringify(savedRows));
+    }
+    sourceRows = sourceRows.concat(importedRows);
+    allRows = mergeAndRepairRows(sourceRows).sort((a, b) => a.date - b.date);
+    initSelectors(allRows);
+    render();
+    refreshStatus(`Import termine (+${files.length} fichier(s))`);
+  } catch (error) {
+    console.error(error);
+    els.status.textContent = isDesktopApp()
+      ? "Import impossible : verifiez les fichiers et l'espace de stockage local."
+      : "Erreur pendant l'import des fichiers CSV.";
+    applyStatusTheme("error");
+  }
+}
+
+function handleCsvSelected(event) {
+  pendingFiles = [...(event.target.files || [])];
+
+  if (!pendingFiles.length) {
+    els.uploadSelected.textContent = "Aucun fichier selectionne.";
+    els.importBtn.disabled = true;
+    return;
+  }
+
+  const suffix = pendingFiles.length > 1 ? "s" : "";
+  els.uploadSelected.textContent = `${pendingFiles.length} fichier${suffix} pret${suffix} a importer.`;
+  els.importBtn.disabled = false;
+}
+
+async function handleImportClick() {
+  if (!pendingFiles.length) {
+    els.status.textContent = "Selectionne un ou plusieurs fichiers avant l'import.";
+    return;
+  }
+
+  const files = [...pendingFiles];
+  els.importBtn.disabled = true;
+  await handleCsvImport(files);
+  pendingFiles = [];
+  els.csvInput.value = "";
+  els.uploadSelected.textContent = "Aucun fichier selectionne.";
+}
+
+function bindUploadInput() {
+  if (els.csvInput) {
+    els.csvInput.addEventListener("change", handleCsvSelected);
+  }
+
+  if (els.importBtn) {
+    els.importBtn.addEventListener("click", handleImportClick);
+  }
+}
+
+function bindDesktopFeatures() {
+  if (!isDesktopApp()) return;
+  els.standardDailyHeader.hidden = true;
+  els.desktopDailyHeader.hidden = false;
+  els.desktopDailyNote.hidden = false;
+  els.comparison.hidden = false;
+  els.desktopUpdates.hidden = false;
+  const { ipcRenderer } = window.require("electron");
+  els.checkUpdatesBtn.addEventListener("click", async () => {
+    els.checkUpdatesBtn.disabled = true;
+    els.openReleaseBtn.hidden = true;
+    els.updateStatus.textContent = "Recherche en cours...";
+    try {
+      const result = await ipcRenderer.invoke("check-for-updates");
+      els.updateStatus.textContent = result.message;
+      els.openReleaseBtn.hidden = !result.available;
+    } catch (error) {
+      els.updateStatus.textContent = "Impossible de contacter GitHub. Vérifiez votre connexion.";
+    } finally {
+      els.checkUpdatesBtn.disabled = false;
+    }
+  });
+  els.openReleaseBtn.addEventListener("click", () => ipcRenderer.invoke("open-release-page"));
+}
+
 async function boot() {
   try {
+    bindDesktopFeatures();
     allRows = await loadData();
     initSelectors(allRows);
     render();
-
-    const totalKwh = sumBy(allRows, "dailyKwh");
-    const totalCost = sumBy(allRows, "dailyCost");
-    els.status.textContent = `Donnees chargees: ${allRows.length} jours | ${numberFr.format(totalKwh)} kWh | ${money.format(totalCost)}`;
+    bindUploadInput();
+    refreshStatus();
   } catch (error) {
     console.error(error);
     els.status.textContent = "Erreur de chargement des donnees.";
-    els.status.style.background = "#ffe9e3";
-    els.status.style.borderColor = "#ffc7b8";
-    els.status.style.color = "#82240b";
+    applyStatusTheme("error");
   }
 }
 
