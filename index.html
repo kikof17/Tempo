@@ -57,6 +57,12 @@
 
       <section class="cards" id="cards"></section>
 
+      <section id="desktopColors" hidden>
+        <h2 id="colorSummaryTitle">Bilan par couleur</h2>
+        <div class="color-summary" id="colorSummary"></div>
+        <p class="comparison-note">Coûts de l'énergie hors abonnement, d'après les données disponibles.</p>
+      </section>
+
       <section class="panel" id="desktopComparison" hidden>
         <h2>Comparatif heures creuses / heures pleines</h2>
         <div class="table-wrap">
@@ -88,7 +94,7 @@
       <section class="panel">
         <h2>Derniers jours</h2>
         <div class="table-wrap">
-          <table>
+          <table id="dailyTable">
             <thead>
               <tr id="standardDailyHeader">
                 <th>Date</th>

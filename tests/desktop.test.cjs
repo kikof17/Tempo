@@ -155,3 +155,37 @@ test("desktop updater downloads with progress and installs only after confirmati
   assert.equal((await handlers["install-update"](event)).success, true);
   assert.equal(installed, true);
 });
+
+test("annual status follows the selected year independently of the month", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n31/12/2025;;100;100;0;0;0;0;0;0;0;0;0;0\n01/01/2026;;10;110;0;0;0;0;0;0;0;0;0;0\n01/12/2026;;20;130;0;0;0;0;0;0;0;0;0;0";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  renderer.elements.get("yearSelect").value = "2026";
+  renderer.elements.get("monthSelect").value = "11";
+  renderer.context.render();
+  assert.match(renderer.elements.get("status").textContent, /bilan 2026: 2 jours \| 30 kWh/);
+  assert.match(renderer.elements.get("cards").innerHTML, /20 kWh/);
+  renderer.elements.get("yearSelect").value = "2025";
+  renderer.context.render();
+  assert.match(renderer.elements.get("status").textContent, /bilan 2025: 1 jours \| 100 kWh/);
+});
+
+test("color summary follows the selected month and excludes the subscription", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n01/11/2026;;100;100;0;0;0;0;0;0;0;0;0;0\n01/12/2026;;10;110;5;5;2;2;3;3;4;4;1;1";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  renderer.elements.get("yearSelect").value = "2026";
+  renderer.elements.get("monthSelect").value = "11";
+  renderer.context.render();
+  const summary = renderer.elements.get("colorSummary").innerHTML;
+  assert.match(renderer.elements.get("colorSummaryTitle").textContent, /Decembre 2026/);
+  assert.match(summary, /Bleu<\/h3>[^]*?15 kWh[^]*?2,18\s*€/);
+  assert.match(summary, /Blanc<\/h3>[^]*?5 kWh[^]*?0,88\s*€/);
+  assert.match(summary, /Rouge<\/h3>[^]*?5 kWh[^]*?1,38\s*€/);
+  assert.doesNotMatch(summary, /115 kWh/);
+  renderer.elements.get("monthSelect").value = "all";
+  renderer.context.render();
+  assert.match(renderer.elements.get("colorSummary").innerHTML, /115 kWh/);
+});

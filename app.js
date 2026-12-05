@@ -54,6 +54,9 @@ const els = {
   desktopDailyHeader: document.getElementById("desktopDailyHeader"),
   desktopDailyColors: document.getElementById("desktopDailyColors"),
   desktopDailyNote: document.getElementById("desktopDailyNote"),
+  desktopColors: document.getElementById("desktopColors"),
+  colorSummary: document.getElementById("colorSummary"),
+  colorSummaryTitle: document.getElementById("colorSummaryTitle"),
 };
 
 let dailyChart;
@@ -422,6 +425,20 @@ function renderComparison(rows) {
   }).join("");
 }
 
+function renderColorSummary(rows) {
+  const month = els.monthSelect.value;
+  const year = els.yearSelect.value;
+  els.colorSummaryTitle.textContent = month === "all" ? `Bilan par couleur - ${year}` : `Bilan par couleur - ${MONTH_NAMES[Number(month)]} ${year}`;
+  const colors = [["Bleu", "blue", "hcBlue", "hpBlue"], ["Blanc", "white", "hcWhite", "hpWhite"], ["Rouge", "red", "hcRed", "hpRed"]];
+  els.colorSummary.innerHTML = colors.map(([label, color, hc, hp]) => {
+    const hcKwh = sumBy(rows, `${hc}Kwh`);
+    const hpKwh = sumBy(rows, `${hp}Kwh`);
+    const cost = hcKwh * TARIFFS[hc] + hpKwh * TARIFFS[hp];
+    const incomplete = rows.some((row) => !isFiniteNumber(row[`${hc}Kwh`]) || !isFiniteNumber(row[`${hp}Kwh`]));
+    return `<article class="color-summary-item color-summary-${color}"><h3>${label}</h3><p class="color-summary-total">${numberFr.format(hcKwh + hpKwh)} kWh <span>${money.format(cost)}</span></p><p>HC ${numberFr.format(hcKwh)} kWh &nbsp;|&nbsp; HP ${numberFr.format(hpKwh)} kWh</p>${incomplete ? '<p class="color-summary-warning">Données incomplètes</p>' : ""}</article>`;
+  }).join("");
+}
+
 function renderDailyChart(rows) {
   const labels = rows.map((row) => formatDate(row.date));
   const kwh = rows.map((row) => round2(row.dailyKwh));
@@ -612,13 +629,20 @@ function render() {
       </article>
     `;
     els.tableBody.innerHTML = `<tr><td colspan="${isDesktopApp() ? 21 : 5}">Importe un export CSV pour commencer.</td></tr>`;
-    if (isDesktopApp()) renderComparison([]);
+    if (isDesktopApp()) {
+      renderComparison([]);
+      renderColorSummary([]);
+    }
     return;
   }
 
   const rows = getFilteredRows();
+  if (isDesktopApp()) refreshStatus();
   renderCards(rows);
-  if (isDesktopApp()) renderComparison(rows);
+  if (isDesktopApp()) {
+    renderComparison(rows);
+    renderColorSummary(rows);
+  }
   renderDailyChart(rows);
 
   // Le graphe mensuel est pertinent quand on regarde l'annee complete.
@@ -638,12 +662,15 @@ function refreshStatus(label = "Donnees chargees") {
     return;
   }
 
-  const totalKwh = sumBy(allRows, "dailyKwh");
-  const totalCostEnergy = sumBy(allRows, "dailyCost");
-  const totalSubscription = sumBy(allRows, "dailySubscriptionTtc");
-  const totalCostTtc = sumBy(allRows, "dailyTotalTtc");
+  const selectedYear = Number(els.yearSelect.value);
+  const rows = isDesktopApp() ? allRows.filter((row) => row.year === selectedYear) : allRows;
+  const totalKwh = sumBy(rows, "dailyKwh");
+  const totalCostEnergy = sumBy(rows, "dailyCost");
+  const totalSubscription = sumBy(rows, "dailySubscriptionTtc");
+  const totalCostTtc = sumBy(rows, "dailyTotalTtc");
   applyStatusTheme("info");
-  els.status.textContent = `${label}: ${allRows.length} jours | ${numberFr.format(totalKwh)} kWh | conso ${money.format(totalCostEnergy)} + abo ${money.format(totalSubscription)} = ${money.format(totalCostTtc)}`;
+  const title = isDesktopApp() ? `${label} - bilan ${selectedYear}` : label;
+  els.status.textContent = `${title}: ${rows.length} jours | ${numberFr.format(totalKwh)} kWh | conso ${money.format(totalCostEnergy)} + abo ${money.format(totalSubscription)} = ${money.format(totalCostTtc)}`;
 }
 
 async function handleCsvImport(files) {
@@ -729,6 +756,7 @@ function bindDesktopFeatures() {
   els.desktopDailyColors.hidden = false;
   els.desktopDailyNote.hidden = false;
   els.comparison.hidden = false;
+  els.desktopColors.hidden = false;
   els.desktopUpdates.hidden = false;
   const { ipcRenderer } = window.require("electron");
   let downloaded = false;
