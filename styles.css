@@ -234,7 +234,10 @@ input[type="file"] {
 .color-summary-item p { font-size: 0.85rem; }
 .color-summary-item .color-summary-total { margin: 6px 0; font-size: 1.15rem; font-weight: 800; }
 .color-summary-total span { margin-left: 10px; font-size: 0.95rem; }
-.color-summary-item .color-summary-warning { margin-top: 6px; color: #8b2c14; }
+.color-summary-warning { margin-top: 6px; color: #8b2c14; font-size: 0.8rem; }
+.color-summary-warning summary { cursor: pointer; }
+.color-summary-warning p { margin-top: 6px; }
+.color-summary-warning ul { margin: 6px 0 0; padding-left: 20px; }
 
 .grid-two {
   display: grid;
@@ -317,6 +320,12 @@ th.daily-date { z-index: 2; }
   border-radius: 3px;
   font-size: 0.65rem;
   font-weight: 700;
+}
+
+.daily-order-warning {
+  margin-top: 3px;
+  color: #8b2c14;
+  font-size: 0.7rem;
 }
 
 #dailyTable:has(#desktopDailyHeader:not([hidden])) th,

@@ -233,7 +233,8 @@ function mergeAndRepairRows(rows) {
       }
 
       const prev = ordered[i - 1];
-      if (!prev) {
+      const previousDate = new Date(row.date.getFullYear(), row.date.getMonth(), row.date.getDate() - 1);
+      if (!prev || prev.isoDate !== toIsoDate(previousDate)) {
         continue;
       }
 
@@ -433,8 +434,14 @@ function renderColorSummary(rows) {
     const hcKwh = sumBy(rows, `${hc}Kwh`);
     const hpKwh = sumBy(rows, `${hp}Kwh`);
     const cost = hcKwh * TARIFFS[hc] + hpKwh * TARIFFS[hp];
-    const incomplete = rows.some((row) => !isFiniteNumber(row[`${hc}Kwh`]) || !isFiniteNumber(row[`${hp}Kwh`]));
-    return `<article class="color-summary-item color-summary-${color}"><h3>${label}</h3><p class="color-summary-total">${numberFr.format(hcKwh + hpKwh)} kWh <span>${money.format(cost)}</span></p><p>HC ${numberFr.format(hcKwh)} kWh &nbsp;|&nbsp; HP ${numberFr.format(hpKwh)} kWh</p>${incomplete ? '<p class="color-summary-warning">Données incomplètes</p>' : ""}</article>`;
+    const missing = rows.map((row) => {
+      const periods = [];
+      if (!isFiniteNumber(row[`${hc}Kwh`])) periods.push("HC");
+      if (!isFiniteNumber(row[`${hp}Kwh`])) periods.push("HP");
+      return { date: row.date, periods };
+    }).filter((entry) => entry.periods.length);
+    const details = missing.length ? `<details class="color-summary-warning"><summary>Données incomplètes : ${missing.length} jour${missing.length > 1 ? "s" : ""}</summary><p>Valeurs absentes ou NC non recalculées ; les totaux sont partiels.</p><ul>${missing.map((entry) => `<li>${formatDate(entry.date)} : ${entry.periods.join(" et ")}</li>`).join("")}</ul></details>` : "";
+    return `<article class="color-summary-item color-summary-${color}"><h3>${label}</h3><p class="color-summary-total">${numberFr.format(hcKwh + hpKwh)} kWh <span>${money.format(cost)}</span></p><p>HC ${numberFr.format(hcKwh)} kWh &nbsp;|&nbsp; HP ${numberFr.format(hpKwh)} kWh</p>${details}</article>`;
   }).join("");
 }
 
@@ -542,7 +549,12 @@ function renderTable(rows) {
         return { color, label, hcKwh, hpKwh, hcCost, hpCost, subtotalKwh: complete ? hcKwh + hpKwh : null, subtotalCost: complete ? hcCost + hpCost : null };
       });
       const active = values.filter((value) => !isFiniteNumber(value.hcKwh) || !isFiniteNumber(value.hpKwh) || value.hcKwh !== 0 || value.hpKwh !== 0);
-      return { row, values, active };
+      const currentColors = active.filter((value) => isFiniteNumber(value.hpKwh) && value.hpKwh > 0);
+      const knownOrder = active.length <= 1 || (active.length === 2 && active.every((value) => isFiniteNumber(value.hpKwh)) && currentColors.length === 1);
+      if (active.length === 2 && knownOrder) {
+        active.sort((first, second) => Number(first === currentColors[0]) - Number(second === currentColors[0]));
+      }
+      return { row, values, active, knownOrder };
     });
     const slots = Math.max(2, ...tableRows.map(({ active }) => active.length));
     ["HcKwh", "HcCost", "HpKwh", "HpCost", "SubtotalKwh", "SubtotalCost"].forEach((group) => {
@@ -552,7 +564,7 @@ function renderTable(rows) {
       els.tableBody.innerHTML = `<tr><td colspan="${slots * 6 + 3}">Aucune donnée pour cette période.</td></tr>`;
       return;
     }
-    els.tableBody.innerHTML = tableRows.map(({ row, values, active }) => {
+    els.tableBody.innerHTML = tableRows.map(({ row, values, active, knownOrder }) => {
       const fields = ["hcKwh", "hcCost", "hpKwh", "hpCost", "subtotalKwh", "subtotalCost"];
       const cells = fields.map((field) => Array.from({ length: slots }, (_, index) => {
         const value = active[index];
@@ -565,7 +577,8 @@ function renderTable(rows) {
       const totalKwh = complete ? numberFr.format(values.reduce((sum, value) => sum + value.subtotalKwh, 0)) : "-";
       const totalCost = complete ? money.format(values.reduce((sum, value) => sum + value.subtotalCost, 0)) : "-";
       const colorLabels = active.map((value) => `<span class="daily-key daily-${value.color}">${value.label}</span>`).join("");
-      return `<tr><td class="daily-date">${formatDate(row.date)}<div class="daily-color-keys">${colorLabels}</div></td>${cells}<td class="daily-total">${totalKwh}</td><td class="daily-total">${totalCost}</td></tr>`;
+      const orderWarning = knownOrder ? "" : '<div class="daily-order-warning">Ordre incertain</div>';
+      return `<tr><td class="daily-date">${formatDate(row.date)}<div class="daily-color-keys">${colorLabels}</div>${orderWarning}</td>${cells}<td class="daily-total">${totalKwh}</td><td class="daily-total">${totalCost}</td></tr>`;
     }).join("");
     return;
   }

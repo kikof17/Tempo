@@ -205,3 +205,53 @@ test("color summary follows the selected month and excludes the subscription", a
   renderer.context.render();
   assert.match(renderer.elements.get("colorSummary").innerHTML, /115 kWh/);
 });
+
+test("daily colors place the previous day before the color used in peak hours", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const row = renderer.context.enrichRow({ date: new Date(2026, 11, 1), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 3, hpWhiteKwh: 17, hcRedKwh: 39, hpRedKwh: 0 });
+  renderer.context.renderTable([row]);
+  const table = renderer.elements.get("dailyTableBody").innerHTML;
+  assert.match(table, /Rouge.*Blanc/);
+  assert.doesNotMatch(table, /Ordre incertain/);
+  const cells = [...table.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]);
+  assert.deepEqual([cells[1], cells[2]], ["39", "3"]);
+  assert.deepEqual([cells[5], cells[6]], ["0", "17"]);
+  renderer.context.renderTable([renderer.context.enrichRow({ ...row, hpWhiteKwh: 0 })]);
+  assert.match(renderer.elements.get("dailyTableBody").innerHTML, /Ordre incertain/);
+  renderer.context.renderTable([renderer.context.enrichRow({ ...row, hpRedKwh: null })]);
+  assert.match(renderer.elements.get("dailyTableBody").innerHTML, /Ordre incertain/);
+});
+
+test("color summary explains exactly which dates and periods are missing", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n01/12/2026;;NC;NC;0;0;0;0;0;0;0;0;0;0\n02/12/2026;;0;NC;NC;NC;0;0;0;0;0;0;0;0";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  renderer.elements.get("yearSelect").value = "2026";
+  renderer.elements.get("monthSelect").value = "11";
+  renderer.context.render();
+  const summary = renderer.elements.get("colorSummary").innerHTML;
+  const blue = summary.match(/<article class="color-summary-item color-summary-blue">[^]*?<\/article>/)[0];
+  const white = summary.match(/<article class="color-summary-item color-summary-white">[^]*?<\/article>/)[0];
+  assert.match(blue, /Données incomplètes : 2 jours/);
+  assert.match(blue, /01\/12\/2026 : HC/);
+  assert.match(blue, /02\/12\/2026 : HP/);
+  assert.match(blue, /totaux sont partiels/);
+  assert.doesNotMatch(white, /Données incomplètes/);
+});
+
+test("index repair uses only the preceding calendar day", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n30/11/2026;;1;100;0;0;0;0;0;0;0;0;0;0\n01/12/2026;;NC;102;0;0;0;0;0;0;0;0;0;0\n03/12/2026;;NC;108;0;0;0;0;0;0;0;0;0;0";
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  renderer.elements.get("yearSelect").value = "2026";
+  renderer.elements.get("monthSelect").value = "11";
+  renderer.context.render();
+  const blue = renderer.elements.get("colorSummary").innerHTML.match(/<article class="color-summary-item color-summary-blue">[^]*?<\/article>/)[0];
+  assert.match(blue, /Données incomplètes : 1 jour/);
+  assert.match(blue, /03\/12\/2026 : HC/);
+  assert.doesNotMatch(blue, /01\/12\/2026 : HC/);
+  assert.match(blue, /2 kWh/);
+});
