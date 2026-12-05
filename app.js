@@ -309,10 +309,26 @@ function parseCsv(text) {
     return [];
   }
 
+  const headers = lines[0].split(";").map((header) => header.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim());
+  const findColumn = (pattern) => headers.findIndex((header) => pattern.test(header));
+  const fields = {
+    hcBlue: findColumn(/tempo\s+hc\s+bleu/),
+    hpBlue: findColumn(/tempo\s+hp\s+bleu/),
+    hcWhite: findColumn(/tempo\s+hc\s+blanc/),
+    hpWhite: findColumn(/tempo\s+hp\s+blanc/),
+    hcRed: findColumn(/tempo\s+hc\s+rouge/),
+    hpRed: findColumn(/tempo\s+hp\s+rouge/),
+    previousHc: findColumn(/heures?\s+creuses?/),
+    previousHp: findColumn(/heures?\s+pleines?/),
+  };
+  const identified = Object.values(fields).some((column) => column >= 0);
+  if (!identified) {
+    Object.assign(fields, { hcBlue: 2, hpBlue: 4, hcWhite: 6, hpWhite: 8, hcRed: 10, hpRed: 12 });
+  }
   const records = [];
   for (let i = 2; i < lines.length; i += 1) {
     const cols = lines[i].split(";");
-    if (cols.length < 14) {
+    if (cols.length < (identified ? 3 : 14)) {
       continue;
     }
 
@@ -321,22 +337,13 @@ function parseCsv(text) {
       continue;
     }
 
-    records.push({
-      date,
-      isoDate: toIsoDate(date),
-      hcBlueKwh: parseMaybeNumber(cols[2]),
-      hcBlueIndex: parseMaybeNumber(cols[3]),
-      hpBlueKwh: parseMaybeNumber(cols[4]),
-      hpBlueIndex: parseMaybeNumber(cols[5]),
-      hcWhiteKwh: parseMaybeNumber(cols[6]),
-      hcWhiteIndex: parseMaybeNumber(cols[7]),
-      hpWhiteKwh: parseMaybeNumber(cols[8]),
-      hpWhiteIndex: parseMaybeNumber(cols[9]),
-      hcRedKwh: parseMaybeNumber(cols[10]),
-      hcRedIndex: parseMaybeNumber(cols[11]),
-      hpRedKwh: parseMaybeNumber(cols[12]),
-      hpRedIndex: parseMaybeNumber(cols[13]),
-    });
+    const record = { date, isoDate: toIsoDate(date) };
+    for (const [field, column] of Object.entries(fields)) {
+      if (column < 0 && field.startsWith("previous")) continue;
+      record[`${field}Kwh`] = column < 0 ? null : parseMaybeNumber(cols[column]);
+      record[`${field}Index`] = column < 0 ? null : parseMaybeNumber(cols[column + 1]);
+    }
+    records.push(record);
   }
 
   return records;
@@ -344,6 +351,16 @@ function parseCsv(text) {
 
 function mergeAndRepairRows(rows) {
   const map = new Map();
+  const slots = [
+    ["hcBlueKwh", "hcBlueIndex"],
+    ["hpBlueKwh", "hpBlueIndex"],
+    ["hcWhiteKwh", "hcWhiteIndex"],
+    ["hpWhiteKwh", "hpWhiteIndex"],
+    ["hcRedKwh", "hcRedIndex"],
+    ["hpRedKwh", "hpRedIndex"],
+    ["previousHcKwh", "previousHcIndex"],
+    ["previousHpKwh", "previousHpIndex"],
+  ];
 
   for (const row of rows) {
     if (!map.has(row.isoDate)) {
@@ -352,8 +369,17 @@ function mergeAndRepairRows(rows) {
     }
 
     const existing = map.get(row.isoDate);
+    const protectedConsumption = new Set();
+    for (const [kwhKey, indexKey] of slots) {
+      if (existing[kwhKey] === 0 && existing[indexKey] === 0 && !isFiniteNumber(row[kwhKey]) && row[indexKey] > 0) {
+        existing[kwhKey] = null;
+      }
+      if (!isFiniteNumber(existing[kwhKey]) && existing[indexKey] > 0 && row[kwhKey] === 0 && row[indexKey] === 0) {
+        protectedConsumption.add(kwhKey);
+      }
+    }
     for (const key of Object.keys(row)) {
-      if (key === "date" || key === "isoDate") {
+      if (key === "date" || key === "isoDate" || protectedConsumption.has(key)) {
         continue;
       }
 
@@ -370,15 +396,6 @@ function mergeAndRepairRows(rows) {
   }
 
   const ordered = [...map.values()].sort((a, b) => a.date - b.date);
-  const slots = [
-    ["hcBlueKwh", "hcBlueIndex"],
-    ["hpBlueKwh", "hpBlueIndex"],
-    ["hcWhiteKwh", "hcWhiteIndex"],
-    ["hpWhiteKwh", "hpWhiteIndex"],
-    ["hcRedKwh", "hcRedIndex"],
-    ["hpRedKwh", "hpRedIndex"],
-  ];
-
   for (let i = 0; i < ordered.length; i += 1) {
     for (const [kwhKey, indexKey] of slots) {
       const row = ordered[i];
@@ -387,22 +404,22 @@ function mergeAndRepairRows(rows) {
         continue;
       }
 
-      const prev = ordered[i - 1];
-      const previousDate = new Date(row.date.getFullYear(), row.date.getMonth(), row.date.getDate() - 1);
-      if (!prev || prev.isoDate !== toIsoDate(previousDate)) {
+      const next = ordered[i + 1];
+      const nextDate = new Date(row.date.getFullYear(), row.date.getMonth(), row.date.getDate() + 1);
+      if (!next || next.isoDate !== toIsoDate(nextDate)) {
         continue;
       }
-      if (isDesktopApp() && (prev.isoDate < contractSettings.tempoStartDate) !== (row.isoDate < contractSettings.tempoStartDate)) {
+      if (isDesktopApp() && (next.isoDate < contractSettings.tempoStartDate) !== (row.isoDate < contractSettings.tempoStartDate)) {
         continue;
       }
 
-      const prevIndex = prev[indexKey];
       const currIndex = row[indexKey];
-      if (!isFiniteNumber(prevIndex) || !isFiniteNumber(currIndex)) {
+      const nextIndex = next[indexKey];
+      if (!isFiniteNumber(currIndex) || !isFiniteNumber(nextIndex)) {
         continue;
       }
 
-      const delta = currIndex - prevIndex;
+      const delta = nextIndex - currIndex;
       if (delta >= 0) {
         row[kwhKey] = delta;
       }
@@ -418,17 +435,18 @@ function enrichRow(row) {
   const tariffPeriod = isDesktopApp()
     ? periodForDate(beforeTempo ? (contractSettings.previousPeriods ?? []) : (contractSettings.tempoPeriods ?? []), date)
     : { tariffs: TARIFFS, annualSubscriptionTtc };
-  const previousHcKwh = beforeTempo && isFiniteNumber(row.hcBlueKwh)
-    ? row.hcBlueKwh + (row.hcWhiteKwh || 0) + (row.hcRedKwh || 0) : null;
-  const previousHpKwh = beforeTempo && isFiniteNumber(row.hpBlueKwh)
-    ? row.hpBlueKwh + (row.hpWhiteKwh || 0) + (row.hpRedKwh || 0) : null;
-  const dailyKwh =
+  const previousHcKwh = beforeTempo
+    ? (isFiniteNumber(row.previousHcKwh) ? row.previousHcKwh : (isFiniteNumber(row.hcBlueKwh) ? row.hcBlueKwh + (row.hcWhiteKwh || 0) + (row.hcRedKwh || 0) : null)) : null;
+  const previousHpKwh = beforeTempo
+    ? (isFiniteNumber(row.previousHpKwh) ? row.previousHpKwh : (isFiniteNumber(row.hpBlueKwh) ? row.hpBlueKwh + (row.hpWhiteKwh || 0) + (row.hpRedKwh || 0) : null)) : null;
+  const tempoKwh =
     (row.hcBlueKwh || 0) +
     (row.hpBlueKwh || 0) +
     (row.hcWhiteKwh || 0) +
     (row.hpWhiteKwh || 0) +
     (row.hcRedKwh || 0) +
     (row.hpRedKwh || 0);
+  const dailyKwh = beforeTempo ? (previousHcKwh || 0) + (previousHpKwh || 0) : tempoKwh;
   const dailyKwhComplete = beforeTempo
     ? isFiniteNumber(previousHcKwh) && isFiniteNumber(previousHpKwh)
     : ["hcBlueKwh", "hpBlueKwh", "hcWhiteKwh", "hpWhiteKwh", "hcRedKwh", "hpRedKwh"].every((key) => isFiniteNumber(row[key]));
@@ -948,6 +966,11 @@ async function handleCsvImport(files) {
     initSelectors(allRows);
     render();
     refreshStatus(`Import termine (+${files.length} fichier(s))`);
+    const importedDates = new Set(importedRows.map((row) => row.isoDate));
+    const unresolved = allRows.filter((row) => importedDates.has(row.isoDate) && !row.dailyKwhComplete && ["hcBlue", "hpBlue", "hcWhite", "hpWhite", "hcRed", "hpRed", "previousHc", "previousHp"].some((field) => isFiniteNumber(row[`${field}Index`]) && !isFiniteNumber(row[`${field}Kwh`])));
+    if (unresolved.length) {
+      els.status.textContent += ` | ${unresolved.length} jour${unresolved.length > 1 ? "s" : ""} incomplet${unresolved.length > 1 ? "s" : ""} : index du lendemain absent ou incompatible.`;
+    }
   } catch (error) {
     console.error(error);
     els.status.textContent = isDesktopApp()

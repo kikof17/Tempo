@@ -241,19 +241,19 @@ test("color summary explains exactly which dates and periods are missing", async
   assert.doesNotMatch(white, /Données incomplètes/);
 });
 
-test("index repair uses only the preceding calendar day", async () => {
+test("index repair uses the following calendar day", async () => {
   const renderer = makeRenderer(makeStorage());
   await renderer.context.boot();
-  const csv = "a\nb\n30/11/2026;;1;100;0;0;0;0;0;0;0;0;0;0\n01/12/2026;;NC;102;0;0;0;0;0;0;0;0;0;0\n03/12/2026;;NC;108;0;0;0;0;0;0;0;0;0;0";
+  const csv = "a\nb\n30/11/2026;;1;100;0;0;0;0;0;0;0;0;0;0\n01/12/2026;;NC;102;0;0;0;0;0;0;0;0;0;0\n02/12/2026;;1;104;0;0;0;0;0;0;0;0;0;0\n04/12/2026;;NC;108;0;0;0;0;0;0;0;0;0;0";
   await renderer.context.handleCsvImport([{ text: async () => csv }]);
   renderer.elements.get("yearSelect").value = "2026";
   renderer.elements.get("monthSelect").value = "11";
   renderer.context.render();
   const blue = renderer.elements.get("colorSummary").innerHTML.match(/<article class="color-summary-item color-summary-blue">[^]*?<\/article>/)[0];
   assert.match(blue, /Données incomplètes : 1 jour/);
-  assert.match(blue, /03\/12\/2026 : HC/);
+  assert.match(blue, /04\/12\/2026 : HC/);
   assert.doesNotMatch(blue, /01\/12\/2026 : HC/);
-  assert.match(blue, /2 kWh/);
+  assert.match(blue, /3 kWh/);
 });
 
 test("desktop daily table displays every day of a selected month", async () => {
@@ -349,8 +349,20 @@ test("index repair does not cross the contract change", async () => {
   await renderer.context.boot();
   const csv = "a\nb\n15/06/2026;;1;100;0;0;0;0;0;0;0;0;0;0\n16/06/2026;;NC;105;0;0;0;0;0;0;0;0;0;0\n17/06/2026;;NC;108;0;0;0;0;0;0;0;0;0;0";
   const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
-  assert.equal(rows[1].hcBlueKwh, null);
-  assert.equal(rows[2].hcBlueKwh, 3);
+  assert.equal(rows[1].hcBlueKwh, 3);
+  assert.equal(rows[2].hcBlueKwh, null);
+});
+
+test("contract change event is repaired using the next day's opening indexes", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = "a\nb\n16/06/2026;;NC;1000;NC;2000;NC;0;NC;0;NC;0;NC;0\n17/06/2026;;6;1007;25;2026;0;0;0;0;0;0;0;0\n18/06/2026;;5;1013;24;2051;0;0;0;0;0;0;0;0";
+  const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
+  assert.equal(rows[0].hcBlueKwh, 7);
+  assert.equal(rows[0].hpBlueKwh, 26);
+  assert.equal(rows[0].dailyKwh, 33);
+  assert.equal(rows[1].dailyKwh, 31);
+  assert.equal(rows[0].dailyKwhComplete, true);
 });
 
 test("missing Tempo consumption makes totals partial and excludes the unknown cost", async () => {
@@ -471,4 +483,45 @@ test("zero consumption before Tempo remains identified as the previous contract"
   const table = renderer.elements.get("dailyTableBody").innerHTML;
   assert.match(table, /Avant Tempo/);
   assert.equal((table.match(/<td\b/g) || []).length, 9);
+});
+
+test("mixed exports read prior and Tempo columns from their headers", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = ";;TRV HPHC Heures Creuses;TRV HPHC Heures Creuses;TRV HPHC Heures Pleines;TRV HPHC Heures Pleines;TEMPO HC Bleues;TEMPO HC Bleues;TEMPO HP Bleues;TEMPO HP Bleues;TEMPO HC Blanches;TEMPO HC Blanches;TEMPO HP Blanches;TEMPO HP Blanches;TEMPO HC Rouges;TEMPO HC Rouges;TEMPO HP Rouges;TEMPO HP Rouges\nDate;Nature;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index\n15/06/2026;evt;8;1000;23;2000;;;;;;;;;;;;\n17/06/2026;evt;;;;;6;1007;25;2026;0;0;0;0;0;0;0;0";
+  const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
+  assert.equal(rows[0].previousHcKwh, 8);
+  assert.equal(rows[0].previousHpKwh, 23);
+  assert.equal(rows[0].dailyKwh, 31);
+  assert.equal(rows[1].hcBlueKwh, 6);
+  assert.equal(rows[1].hpBlueKwh, 25);
+  assert.equal(rows[1].dailyKwh, 31);
+});
+
+test("contract change indexes replace zero-index placeholders regardless of import order", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const mixed = ";;TRV HPHC Heures Creuses;TRV HPHC Heures Creuses;TRV HPHC Heures Pleines;TRV HPHC Heures Pleines;TEMPO HC Bleues;TEMPO HC Bleues;TEMPO HP Bleues;TEMPO HP Bleues;TEMPO HC Blanches;TEMPO HC Blanches;TEMPO HP Blanches;TEMPO HP Blanches;TEMPO HC Rouges;TEMPO HC Rouges;TEMPO HP Rouges;TEMPO HP Rouges\nDate;Nature;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index\n16/06/2026;evt;;;;;0;0;0;0;0;0;0;0;0;0;0;0";
+  const event = ";;TEMPO HC Bleues;TEMPO HC Bleues;TEMPO HP Bleues;TEMPO HP Bleues;TEMPO HC Blanches;TEMPO HC Blanches;TEMPO HP Blanches;TEMPO HP Blanches;TEMPO HC Rouges;TEMPO HC Rouges;TEMPO HP Rouges;TEMPO HP Rouges\nDate;Nature;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index\n16/06/2026;evt;NC;1000;NC;2000;NC;0;NC;0;NC;0;NC;0\n17/06/2026;evt;6;1007;25;2026;0;0;0;0;0;0;0;0";
+  const placeholderRows = renderer.context.parseCsv(mixed);
+  const eventRows = renderer.context.parseCsv(event);
+  for (const rows of [[...placeholderRows, ...eventRows], [...eventRows, ...placeholderRows]]) {
+    const result = renderer.context.mergeAndRepairRows(rows);
+    assert.equal(result[0].hcBlueKwh, 7);
+    assert.equal(result[0].hpBlueKwh, 26);
+    assert.equal(result[0].dailyKwh, 33);
+    assert.equal(result[0].dailyKwhComplete, true);
+  }
+});
+
+test("an index-only event stays incomplete until the next day is available", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const csv = ";;TEMPO HC Bleues;TEMPO HC Bleues;TEMPO HP Bleues;TEMPO HP Bleues;TEMPO HC Blanches;TEMPO HC Blanches;TEMPO HP Blanches;TEMPO HP Blanches;TEMPO HC Rouges;TEMPO HC Rouges;TEMPO HP Rouges;TEMPO HP Rouges\nDate;Nature;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index;Conso;Index\n16/06/2026;evt;NC;1000;NC;2000;NC;0;NC;0;NC;0;NC;0";
+  const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
+  assert.equal(rows[0].hcBlueKwh, null);
+  assert.equal(rows[0].hpBlueKwh, null);
+  assert.equal(rows[0].dailyKwhComplete, false);
+  await renderer.context.handleCsvImport([{ text: async () => csv }]);
+  assert.match(renderer.elements.get("status").textContent, /index du lendemain absent ou incompatible/);
 });
