@@ -598,3 +598,50 @@ test("Tempo HT periods calculate converted prices and display the effective tari
   assert.ok(Math.abs(row.dailyCost - 0.432) < 0.000001);
   assert.match(renderer.elements.get("tariffNote").textContent, /Bleu HC 0,1560/);
 });
+
+test("HT and TTC conversion accounts for energy tax, separate VAT and CTA", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const { convertEnergyPrice, convertSubscriptionPrice } = renderer.context;
+  assert.equal(convertEnergyPrice(0.1, 0.03, 20, "ttc"), 0.156);
+  assert.equal(convertEnergyPrice(0.156, 0.03, 20, "ht"), 0.1);
+  assert.equal(convertEnergyPrice(0.1, null, 20, "ttc"), null);
+  assert.equal(convertEnergyPrice(0.01, 0.1, 20, "ht"), null);
+  assert.equal(convertSubscriptionPrice(300, 20, 40, 5.5, "ttc"), 402.2);
+  assert.equal(convertSubscriptionPrice(402.2, 20, 40, 5.5, "ht"), 300);
+  assert.equal(convertSubscriptionPrice(300, 20, null, 20, "ttc"), null);
+  assert.equal(convertSubscriptionPrice(300, 20, 0, null, "ttc"), 360);
+});
+
+test("period conversion preserves values when taxes are missing and updates them when supplied", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const values = { hcTtc: "0.156", hpTtc: "0.276", annualSubscriptionTtc: "402.2", hcHt: "0.11", hpHt: "0.22", annualSubscriptionHt: "300", energyTaxHtPerKwh: "", energyVatPercent: "20", subscriptionVatPercent: "20", annualCtaHt: "40", ctaVatPercent: "5.5" };
+  const inputs = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, { value, dataset: {} }]));
+  const status = { textContent: "" };
+  const row = { dataset: {}, querySelector(selector) { return selector === "[data-conversion-status]" ? status : inputs[selector.match(/data-field="([^"]+)"/)[1]]; } };
+  const first = renderer.context.syncPeriodConversion(row, false, "ttc");
+  assert.equal(first.unavailable, true);
+  assert.equal(row.dataset.conversionIncomplete, "true");
+  assert.equal(inputs.hcHt.value, "0.11");
+  assert.match(status.textContent, /incomplète/);
+  inputs.energyTaxHtPerKwh.value = "0.03";
+  const second = renderer.context.syncPeriodConversion(row, false, "ttc");
+  assert.equal(second.unavailable, false);
+  assert.equal(row.dataset.conversionIncomplete, "false");
+  assert.equal(inputs.hcHt.value, "0.1");
+  assert.equal(inputs.hpHt.value, "0.2");
+  assert.equal(inputs.annualSubscriptionHt.value, "300");
+  assert.match(status.textContent, /calculée/);
+  inputs.energyTaxHtPerKwh.value = "";
+  renderer.context.syncPeriodConversion(row, false, "ttc");
+  assert.equal(inputs.hcHt.value, "");
+  assert.equal(inputs.hpHt.value, "");
+  assert.equal(inputs.annualSubscriptionHt.value, "300");
+  inputs.hcTtc.value = "";
+  inputs.hcHt.value = "0.15";
+  delete inputs.hcHt.dataset.autoConverted;
+  const missingSource = renderer.context.syncPeriodConversion(row, false, "ttc");
+  assert.equal(missingSource.unavailable, true);
+  assert.equal(inputs.hcHt.value, "0.15");
+});

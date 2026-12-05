@@ -147,6 +147,22 @@ function energyCost(kwh, rate) {
   return isFiniteNumber(rate) ? kwh * rate : null;
 }
 
+function convertEnergyPrice(value, tax, vat, targetBasis) {
+  if (![value, tax, vat].every((amount) => isFiniteNumber(amount) && amount >= 0)) return null;
+  const factor = 1 + vat / 100;
+  const result = targetBasis === "ttc" ? (value + tax) * factor : value / factor - tax;
+  return result < -1e-10 ? null : Math.round(Math.max(0, result) * 1e10) / 1e10;
+}
+
+function convertSubscriptionPrice(value, subscriptionVat, annualCta, ctaVat, targetBasis) {
+  if (![value, subscriptionVat, annualCta].every((amount) => isFiniteNumber(amount) && amount >= 0)) return null;
+  if (annualCta !== 0 && (!isFiniteNumber(ctaVat) || ctaVat < 0)) return null;
+  const factor = 1 + subscriptionVat / 100;
+  const ctaTtc = annualCta * (1 + (ctaVat ?? 0) / 100);
+  const result = targetBasis === "ttc" ? value * factor + ctaTtc : (value - ctaTtc) / factor;
+  return result < -1e-10 ? null : Math.round(Math.max(0, result) * 1e10) / 1e10;
+}
+
 function pricePerKwh(period, key, beforeTempo) {
   if (!period) return null;
   const price = beforeTempo ? period[key === "hc" ? "hcTtc" : "hpTtc"] : period.tariffs?.[key];
@@ -230,7 +246,48 @@ function periodMarkup(period, tempo) {
   const htPrices = tempo ? colorNames.map(([key, label]) => field(`${key}Ht`, label, period.tariffsHt?.[key], "€/kWh HT")).join("")
     : field("hcHt", "Heures creuses", period.hcHt, "€/kWh HT") + field("hpHt", "Heures pleines", period.hpHt, "€/kWh HT");
   const ht = period.priceBasis === "ht";
-  return `<div class="tariff-period" data-period><div class="period-heading"><label>À partir du <input data-field="startDate" type="date" value="${period.startDate ?? ""}" required /></label><label>Jusqu'au <input data-field="endDate" type="date" value="${period.endDate ?? ""}" /></label><label>Prix saisis <select data-field="priceBasis"><option value="ttc"${ht ? "" : " selected"}>TTC</option><option value="ht"${ht ? " selected" : ""}>HT</option></select></label><button class="period-remove" type="button" title="Supprimer cette période" aria-label="Supprimer cette période">×</button></div><div class="settings-grid" data-basis="ttc"${ht ? " hidden" : ""}>${ttcPrices}${field("annualSubscriptionTtc", "Abonnement", period.annualSubscriptionTtc, "€/an TTC")}</div><div class="settings-grid" data-basis="ht"${ht ? "" : " hidden"}>${htPrices}${field("energyTaxHtPerKwh", "CSPE / taxe énergie", period.energyTaxHtPerKwh, "€/kWh HT")}${field("energyVatPercent", "TVA énergie", period.energyVatPercent, "%")}${field("annualSubscriptionHt", "Abonnement", period.annualSubscriptionHt, "€/an HT")}${field("subscriptionVatPercent", "TVA abonnement", period.subscriptionVatPercent, "%")}${field("annualCtaHt", "CTA annualisée", period.annualCtaHt, "€/an HT")}${field("ctaVatPercent", "TVA CTA", period.ctaVatPercent, "%")}</div><p class="comparison-note" data-ht-note${ht ? "" : " hidden"}>La CTA indiquée doit être un montant annuel HT, et non le montant partiel d'une facture.</p></div>`;
+  return `<div class="tariff-period" data-period data-current-basis="${ht ? "ht" : "ttc"}" data-conversion-source="${ht ? "ht" : "ttc"}"><div class="period-heading"><label>À partir du <input data-field="startDate" type="date" value="${period.startDate ?? ""}" required /></label><label>Jusqu'au <input data-field="endDate" type="date" value="${period.endDate ?? ""}" /></label><label>Prix saisis <select data-field="priceBasis"><option value="ttc"${ht ? "" : " selected"}>TTC</option><option value="ht"${ht ? " selected" : ""}>HT</option></select></label><button class="period-remove" type="button" title="Supprimer cette période" aria-label="Supprimer cette période">×</button></div><div class="settings-grid" data-basis="ttc"${ht ? " hidden" : ""}>${ttcPrices}${field("annualSubscriptionTtc", "Abonnement", period.annualSubscriptionTtc, "€/an TTC")}</div><div class="settings-grid" data-basis="ht"${ht ? "" : " hidden"}>${htPrices}${field("annualSubscriptionHt", "Abonnement", period.annualSubscriptionHt, "€/an HT")}</div><div class="settings-grid period-taxes">${field("energyTaxHtPerKwh", "CSPE / taxe énergie", period.energyTaxHtPerKwh, "€/kWh HT")}${field("energyVatPercent", "TVA énergie", period.energyVatPercent, "%")}${field("subscriptionVatPercent", "TVA abonnement", period.subscriptionVatPercent, "%")}${field("annualCtaHt", "CTA annualisée", period.annualCtaHt, "€/an HT")}${field("ctaVatPercent", "TVA CTA", period.ctaVatPercent, "%")}</div><p class="comparison-note">La CTA doit être un montant annuel HT, et non le montant partiel d'une facture.</p><p class="period-conversion-status" data-conversion-status role="status" aria-live="polite"></p></div>`;
+}
+
+function syncPeriodConversion(row, tempo, sourceBasis) {
+  const field = (name) => row.querySelector(`[data-field="${name}"]`);
+  const number = (name) => {
+    const value = field(name).value;
+    return value === "" ? null : Number(value);
+  };
+  const targetBasis = sourceBasis === "ht" ? "ttc" : "ht";
+  const pairs = tempo
+    ? Object.keys(TARIFFS).map((key) => ({ ht: `${key}Ht`, ttc: key }))
+    : [{ ht: "hcHt", ttc: "hcTtc" }, { ht: "hpHt", ttc: "hpTtc" }];
+  let converted = 0;
+  let unavailable = false;
+  const assign = (source, target, result) => {
+    const destination = field(target);
+    if (number(source) === null) {
+      if (destination.dataset.autoConverted === "true") destination.value = "";
+      else if (destination.value !== "") unavailable = true;
+      return;
+    }
+    if (result === null) {
+      if (destination.dataset.autoConverted === "true") destination.value = "";
+      unavailable = true;
+      return;
+    }
+    destination.value = String(result);
+    destination.dataset.autoConverted = "true";
+    converted += 1;
+  };
+  for (const pair of pairs) {
+    assign(pair[sourceBasis], pair[targetBasis], convertEnergyPrice(number(pair[sourceBasis]), number("energyTaxHtPerKwh"), number("energyVatPercent"), targetBasis));
+  }
+  const subscription = { ht: "annualSubscriptionHt", ttc: "annualSubscriptionTtc" };
+  assign(subscription[sourceBasis], subscription[targetBasis], convertSubscriptionPrice(number(subscription[sourceBasis]), number("subscriptionVatPercent"), number("annualCtaHt"), number("ctaVatPercent"), targetBasis));
+  const status = row.querySelector("[data-conversion-status]");
+  row.dataset.conversionIncomplete = String(unavailable);
+  status.textContent = unavailable
+    ? "Conversion incomplète : vérifiez les prix, les taxes et la CTA ; les valeurs précédentes non recalculables sont conservées."
+    : (converted ? "Conversion calculée avec les taxes indiquées ; des arrondis sont possibles." : "");
+  return { converted, unavailable };
 }
 
 function readPeriod(row, tempo) {
@@ -271,10 +328,20 @@ function bindPeriodEditor(containerId, buttonId, tempo) {
   container.addEventListener("change", (event) => {
     if (event.target.dataset.field !== "priceBasis") return;
     const row = event.target.closest("[data-period]");
+    syncPeriodConversion(row, tempo, row.dataset.conversionSource);
     const ht = event.target.value === "ht";
     row.querySelector('[data-basis="ttc"]').hidden = ht;
     row.querySelector('[data-basis="ht"]').hidden = !ht;
-    row.querySelector("[data-ht-note]").hidden = !ht;
+    row.dataset.currentBasis = event.target.value;
+  });
+  container.addEventListener("input", (event) => {
+    if (event.target.type !== "number") return;
+    const row = event.target.closest("[data-period]");
+    if (!row) return;
+    delete event.target.dataset.autoConverted;
+    const basis = event.target.closest("[data-basis]");
+    if (basis) row.dataset.conversionSource = basis.dataset.basis;
+    syncPeriodConversion(row, tempo, row.dataset.conversionSource);
   });
 }
 
@@ -305,6 +372,11 @@ function bindSettings() {
   });
   els.settingsForm.addEventListener("submit", (event) => {
     event.preventDefault();
+    const unresolved = [...els.settingsForm.querySelectorAll("[data-period]")].some((row) => row.dataset.conversionIncomplete === "true" && row.dataset.currentBasis !== row.dataset.conversionSource);
+    if (unresolved) {
+      els.settingsMessage.textContent = "Conversion incomplète : renseignez les taxes ou saisissez les prix dans le mode choisi avant d'enregistrer.";
+      return;
+    }
     const optionalNumber = (name) => settingsInput(name).value === "" ? null : Number(settingsInput(name).value);
     const settings = {
       supplier: settingsInput("supplier").value.trim(),

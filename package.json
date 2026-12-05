@@ -1,6 +1,6 @@
 {
   "name": "tempo-tracker",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Suivi local de consommation et couts EDF Tempo",
   "author": "kikof17",
   "main": "main.js",
