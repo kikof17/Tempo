@@ -525,3 +525,30 @@ test("an index-only event stays incomplete until the next day is available", asy
   await renderer.context.handleCsvImport([{ text: async () => csv }]);
   assert.match(renderer.elements.get("status").textContent, /index du lendemain absent ou incompatible/);
 });
+
+test("color summary treats today's missing reading as pending but warns for earlier days", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const today = new Date();
+  const previous = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const complete = renderer.context.enrichRow({ date: previous, hcBlueKwh: 1, hpBlueKwh: 1, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 });
+  const pending = renderer.context.enrichRow({ date: today, hcBlueKwh: null, hpBlueKwh: null, hcWhiteKwh: null, hpWhiteKwh: null, hcRedKwh: null, hpRedKwh: null });
+  renderer.context.renderColorSummary([complete, pending]);
+  const summary = renderer.elements.get("colorSummary").innerHTML;
+  assert.match(summary, /Relevé du jour en attente/);
+  assert.doesNotMatch(summary, /Données incomplètes|\(partiel\)/);
+  assert.match(summary, /Bleu<\/h3>[^]*?2 kWh[^]*?0,30\s*€/);
+  const incomplete = renderer.context.enrichRow({ ...complete, hcBlueKwh: null });
+  renderer.context.renderColorSummary([incomplete, pending]);
+  assert.match(renderer.elements.get("colorSummary").innerHTML, /Données incomplètes : 1 jour/);
+});
+
+test("a missing price is still reported for consumption known today", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  renderer.context.saveContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [] });
+  const today = renderer.context.enrichRow({ date: new Date(), hcBlueKwh: 1, hpBlueKwh: null, hcWhiteKwh: null, hpWhiteKwh: null, hcRedKwh: null, hpRedKwh: null });
+  renderer.context.renderColorSummary([today]);
+  assert.match(renderer.elements.get("colorSummary").innerHTML, /Tarif manquant : 1 jour/);
+  assert.match(renderer.elements.get("colorSummary").innerHTML, /HC 1 kWh.*HP -/);
+});

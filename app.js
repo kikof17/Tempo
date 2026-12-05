@@ -629,12 +629,16 @@ function renderColorSummary(rows) {
     els.colorSummary.innerHTML = "<p>Aucune donnée Tempo pour cette période.</p>";
     return;
   }
+  const today = toIsoDate(new Date());
   const colors = [["Bleu", "blue", "hcBlue", "hpBlue"], ["Blanc", "white", "hcWhite", "hpWhite"], ["Rouge", "red", "hcRed", "hpRed"]];
   els.colorSummary.innerHTML = colors.map(([label, color, hc, hp]) => {
     const hcKwh = sumBy(rows, `${hc}Kwh`);
     const hpKwh = sumBy(rows, `${hp}Kwh`);
-    const colorCosts = rows.flatMap((row) => [{ cost: row.slotCosts[hc] }, { cost: row.slotCosts[hp] }]);
-    const missing = rows.map((row) => {
+    const colorCosts = rows.flatMap((row) => [hc, hp]
+      .filter((key) => toIsoDate(row.date) !== today || isFiniteNumber(row[`${key}Kwh`]))
+      .map((key) => ({ cost: row.slotCosts[key] })));
+    const pending = rows.some((row) => toIsoDate(row.date) === today && (!isFiniteNumber(row[`${hc}Kwh`]) || !isFiniteNumber(row[`${hp}Kwh`])));
+    const missing = rows.filter((row) => toIsoDate(row.date) !== today).map((row) => {
       const periods = [];
       if (!isFiniteNumber(row[`${hc}Kwh`])) periods.push("HC");
       if (!isFiniteNumber(row[`${hp}Kwh`])) periods.push("HP");
@@ -648,7 +652,11 @@ function renderColorSummary(rows) {
       return { date: row.date, periods };
     }).filter((entry) => entry.periods.length);
     const priceDetails = unpriced.length ? `<details class="color-summary-warning"><summary>Tarif manquant : ${unpriced.length} jour${unpriced.length > 1 ? "s" : ""}</summary><ul>${unpriced.map((entry) => `<li>${formatDate(entry.date)} : ${entry.periods.join(" et ")}</li>`).join("")}</ul></details>` : "";
-    return `<article class="color-summary-item color-summary-${color}"><h3>${label}</h3><p class="color-summary-total">${numberFr.format(hcKwh + hpKwh)} kWh <span>${formatMoneyTotal(colorCosts, "cost")}</span></p><p>HC ${numberFr.format(hcKwh)} kWh &nbsp;|&nbsp; HP ${numberFr.format(hpKwh)} kWh</p>${details}${priceDetails}</article>`;
+    const hasHcReading = rows.some((row) => isFiniteNumber(row[`${hc}Kwh`]));
+    const hasHpReading = rows.some((row) => isFiniteNumber(row[`${hp}Kwh`]));
+    const total = hasHcReading || hasHpReading ? `${numberFr.format(hcKwh + hpKwh)} kWh` : "-";
+    const cost = colorCosts.length ? formatMoneyTotal(colorCosts, "cost") : "-";
+    return `<article class="color-summary-item color-summary-${color}"><h3>${label}</h3><p class="color-summary-total">${total} <span>${cost}</span></p><p>HC ${hasHcReading ? numberFr.format(hcKwh) + " kWh" : "-"} &nbsp;|&nbsp; HP ${hasHpReading ? numberFr.format(hpKwh) + " kWh" : "-"}</p>${pending ? '<p class="color-summary-pending">Relevé du jour en attente</p>' : ""}${details}${priceDetails}</article>`;
   }).join("");
 }
 

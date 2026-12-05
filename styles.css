@@ -253,6 +253,7 @@ input[type="file"] {
 .color-summary-item p { font-size: 0.85rem; }
 .color-summary-item .color-summary-total { margin: 6px 0; font-size: 1.15rem; font-weight: 800; }
 .color-summary-total span { margin-left: 10px; font-size: 0.95rem; }
+.color-summary-item .color-summary-pending { margin-top: 6px; color: var(--muted); font-size: 0.8rem; }
 .color-summary-warning { margin-top: 6px; color: #8b2c14; font-size: 0.8rem; }
 .color-summary-warning summary { cursor: pointer; }
 .color-summary-warning p { margin-top: 6px; }
