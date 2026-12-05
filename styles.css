@@ -192,6 +192,12 @@ input[type="file"] {
 .settings-grid label { display: grid; gap: 5px; font-size: 0.85rem; }
 .settings-grid input { width: 100%; min-width: 0; padding: 8px; border: 1px solid #c5d8d2; border-radius: 6px; font: inherit; }
 .settings-panel h3 { margin: 18px 0 10px; font-size: 0.95rem; }
+.tariff-period { padding: 12px 0; border-top: 1px solid var(--border); }
+.period-heading { display: flex; align-items: end; gap: 12px; margin-bottom: 10px; }
+.period-heading label { display: grid; gap: 5px; font-size: 0.85rem; }
+.period-heading input { padding: 8px; border: 1px solid #c5d8d2; border-radius: 6px; font: inherit; }
+.period-add, .period-remove { padding: 7px 10px; border: 1px solid #148965; border-radius: 6px; background: white; color: #15604a; font: inherit; cursor: pointer; }
+.period-remove { min-width: 38px; font-size: 1.1rem; }
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .settings-actions button { padding: 9px 16px; border: 1px solid #148965; border-radius: 6px; background: #1f9d77; color: white; font: inherit; font-weight: 700; cursor: pointer; }
 #settingsMessage { font-size: 0.85rem; }

@@ -41,24 +41,14 @@
             <label>Fournisseur <input id="setting-supplier" type="text" autocomplete="organization" /></label>
             <label>Puissance souscrite (kVA) <input id="setting-subscribedPowerKva" type="number" min="0" step="0.1" /></label>
             <label>Début du contrat Tempo <input id="setting-tempoStartDate" type="date" required /></label>
-            <label>Abonnement Tempo TTC (€/an) <input id="setting-annualSubscriptionTtc" type="number" min="0" step="0.01" required /></label>
           </div>
-          <h3>Tarifs Tempo TTC (€/kWh)</h3>
-          <div class="settings-grid">
-            <label>Bleu HC <input id="setting-hcBlue" type="number" min="0" step="0.0001" required /></label>
-            <label>Bleu HP <input id="setting-hpBlue" type="number" min="0" step="0.0001" required /></label>
-            <label>Blanc HC <input id="setting-hcWhite" type="number" min="0" step="0.0001" required /></label>
-            <label>Blanc HP <input id="setting-hpWhite" type="number" min="0" step="0.0001" required /></label>
-            <label>Rouge HC <input id="setting-hcRed" type="number" min="0" step="0.0001" required /></label>
-            <label>Rouge HP <input id="setting-hpRed" type="number" min="0" step="0.0001" required /></label>
-          </div>
+          <h3>Tarifs Tempo TTC</h3>
+          <div id="tempoPeriods"></div>
+          <button class="period-add" id="addTempoPeriod" type="button">Ajouter une période Tempo</button>
           <h3>Avant Tempo : ancien contrat TTC</h3>
-          <div class="settings-grid">
-            <label>Heures creuses (€/kWh) <input id="setting-previousHcTtc" type="number" min="0" step="0.0001" /></label>
-            <label>Heures pleines (€/kWh) <input id="setting-previousHpTtc" type="number" min="0" step="0.0001" /></label>
-            <label>Abonnement (€/an) <input id="setting-previousSubscriptionTtc" type="number" min="0" step="0.01" /></label>
-          </div>
-          <p class="comparison-note">Saisir les tarifs toutes taxes comprises. Ils sont appliqués à toute leur période respective ; les changements historiques de prix ne sont pas pris en compte.</p>
+          <div id="previousPeriods"></div>
+          <button class="period-add" id="addPreviousPeriod" type="button">Ajouter une période avant Tempo</button>
+          <p class="comparison-note">Chaque tarif s'applique à partir de sa date de début et jusqu'à la veille de la période suivante. Laisser un prix vide s'il est inconnu.</p>
           <div class="settings-actions"><button type="submit">Enregistrer</button><span id="settingsMessage" role="status"></span></div>
         </form>
       </section>

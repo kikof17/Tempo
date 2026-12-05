@@ -121,7 +121,7 @@ test("daily table compacts colors while preserving missing values and totals", a
   assert.match(cells[14], /3,07\s*€/);
   renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 10), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 1, hpRedKwh: null })]);
   const partial = [...renderer.elements.get("dailyTableBody").innerHTML.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]);
-  assert.deepEqual([partial[5], partial[7], partial[9], partial[11], partial[13], partial[14]], ["-", "-", "-", "-", "-", "-"]);
+  assert.deepEqual([partial[3], partial[4], partial[5], partial[6], partial[7], partial[8]], ["-", "-", "-", "-", "-", "-"]);
   renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 11), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 })]);
   assert.match(renderer.elements.get("dailyTableBody").innerHTML, /class="daily-total">0<\/td>/);
   renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 12), hcBlueKwh: 1, hpBlueKwh: 0, hcWhiteKwh: 1, hpWhiteKwh: 0, hcRedKwh: 1, hpRedKwh: 0 })]);
@@ -268,6 +268,8 @@ test("desktop daily table displays every day of a selected month", async () => {
   assert.equal((table.match(/<tr>/g) || []).length, 31);
   assert.match(table, /01\/01\/2026/);
   assert.match(table, /31\/01\/2026/);
+  assert.equal(renderer.elements.get("dailyGroupHcKwh").colSpan, 1);
+  assert.equal((table.match(/<td\b/g) || []).length, 31 * 9);
 });
 
 test("desktop contract settings persist and recalculate energy and subscription", async () => {
@@ -374,5 +376,99 @@ test("invalid contract settings do not replace saved prices", async () => {
   const restarted = makeRenderer(storage);
   await restarted.context.boot();
   assert.equal(restarted.elements.get("setting-tempoStartDate").value, "2026-06-16");
-  assert.equal(restarted.elements.get("setting-hcBlue").value, 0.2);
+  assert.match(restarted.elements.get("tempoPeriods").innerHTML, /data-field="hcBlue"[^>]*value="0.2"/);
+});
+
+test("dated tariffs calculate each day with the matching contract and subscription", async () => {
+  const storage = makeStorage();
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  const tariffs = (hcBlue, hpBlue) => ({ hcBlue, hpBlue, hcWhite: 0.2, hpWhite: 0.3, hcRed: 0.4, hpRed: 0.8 });
+  renderer.context.saveContractSettings({
+    supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16",
+    tempoPeriods: [
+      { startDate: "2026-08-01", tariffs: tariffs(0.2, 0.4), annualSubscriptionTtc: 730 },
+      { startDate: "2026-06-16", tariffs: tariffs(0.1, 0.2), annualSubscriptionTtc: 365 },
+    ],
+    previousPeriods: [
+      { startDate: "2025-02-01", hcTtc: 0.2, hpTtc: 0.4, annualSubscriptionTtc: 730 },
+      { startDate: "2025-01-01", hcTtc: 0.1, hpTtc: 0.2, annualSubscriptionTtc: 365 },
+    ],
+  });
+  const csv = "a\nb\n30/01/2025;;1;1;1;1;NC;NC;NC;NC;NC;NC;NC;NC\n01/02/2025;;1;2;1;2;NC;NC;NC;NC;NC;NC;NC;NC\n31/07/2026;;1;1;1;1;0;0;0;0;0;0;0;0\n01/08/2026;;1;2;1;2;0;0;0;0;0;0;0;0";
+  const rows = renderer.context.mergeAndRepairRows(renderer.context.parseCsv(csv));
+  assert.ok(Math.abs(rows[0].dailyCost - 0.3) < 0.00001);
+  assert.ok(Math.abs(rows[1].dailyCost - 0.6) < 0.00001);
+  assert.ok(Math.abs(rows[2].dailyCost - 0.3) < 0.00001);
+  assert.ok(Math.abs(rows[3].dailyCost - 0.6) < 0.00001);
+  assert.deepEqual(Array.from(rows, (row) => row.dailySubscriptionTtc), [1, 2, 1, 2]);
+  renderer.context.renderColorSummary(rows);
+  assert.match(renderer.elements.get("colorSummary").innerHTML, /Bleu<\/h3>[^]*?4 kWh[^]*?0,90\s*€/);
+  renderer.context.renderComparison(rows);
+  assert.match(renderer.elements.get("comparisonBody").innerHTML, /0,1500\s*€\/kWh/);
+  const noTariff = renderer.context.enrichRow({ date: new Date(2024, 0, 1), hcBlueKwh: 1, hpBlueKwh: 1 });
+  assert.equal(noTariff.dailyCost, null);
+  assert.equal(noTariff.dailySubscriptionTtc, null);
+  const restarted = makeRenderer(storage);
+  await restarted.context.boot();
+  const afterRestart = restarted.context.enrichRow(renderer.context.parseCsv(csv)[3]);
+  assert.ok(Math.abs(afterRestart.dailyCost - 0.6) < 0.00001);
+});
+
+test("dated tariffs reject duplicate start dates without overwriting existing settings", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const settings = { supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [{ startDate: "2025-01-01", hcTtc: 0.1, hpTtc: 0.2, annualSubscriptionTtc: 365 }, { startDate: "2025-01-01", hcTtc: 0.2, hpTtc: 0.3, annualSubscriptionTtc: 365 }] };
+  assert.throws(() => renderer.context.saveContractSettings(settings));
+});
+
+test("legacy saved settings migrate without changing previous prices", async () => {
+  const storage = makeStorage();
+  storage.setItem("tempo-tracker-contract-settings-v1", JSON.stringify({
+    supplier: "Exemple", subscribedPowerKva: 18, tempoStartDate: "2026-06-16", annualSubscriptionTtc: 365,
+    tariffs: { hcBlue: 0.1, hpBlue: 0.2, hcWhite: 0.3, hpWhite: 0.4, hcRed: 0.5, hpRed: 0.6 },
+    previousHcTtc: 0.12, previousHpTtc: 0.24, previousSubscriptionTtc: 300,
+  }));
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  assert.equal(renderer.elements.get("setting-supplier").value, "Exemple");
+  assert.match(renderer.elements.get("tempoPeriods").innerHTML, /data-field="hcBlue"[^>]*value="0.1"/);
+  assert.match(renderer.elements.get("previousPeriods").innerHTML, /data-field="hcTtc"[^>]*value="0.12"/);
+  const old = renderer.context.enrichRow({ date: new Date(2025, 4, 1), hcBlueKwh: 1, hpBlueKwh: 1 });
+  assert.ok(Math.abs(old.dailyCost - 0.36) < 0.00001);
+});
+
+test("missing dated prices are identified in the color summary", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  renderer.context.saveContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [] });
+  const row = renderer.context.enrichRow({ date: new Date(2026, 11, 1), hcBlueKwh: 1, hpBlueKwh: 1, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 });
+  renderer.context.renderColorSummary([row]);
+  const summary = renderer.elements.get("colorSummary").innerHTML;
+  assert.match(summary, /Tarif manquant : 1 jour/);
+  assert.match(summary, /01\/12\/2026 : HC et HP/);
+  assert.equal(row.dailyCost, null);
+});
+
+test("table uses one column for summer blue and expands for a color transition", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const blue = renderer.context.enrichRow({ date: new Date(2026, 6, 1), hcBlueKwh: 4, hpBlueKwh: 5, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 });
+  const transition = renderer.context.enrichRow({ date: new Date(2026, 11, 1), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 3, hpWhiteKwh: 17, hcRedKwh: 39, hpRedKwh: 0 });
+  renderer.context.renderTable([blue]);
+  assert.equal(renderer.elements.get("dailyGroupHcKwh").colSpan, 1);
+  assert.equal((renderer.elements.get("dailyTableBody").innerHTML.match(/<td\b/g) || []).length, 9);
+  renderer.context.renderTable([transition]);
+  assert.equal(renderer.elements.get("dailyGroupHcKwh").colSpan, 2);
+  assert.equal((renderer.elements.get("dailyTableBody").innerHTML.match(/<td\b/g) || []).length, 15);
+});
+
+test("zero consumption before Tempo remains identified as the previous contract", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const row = renderer.context.enrichRow({ date: new Date(2026, 3, 1), hcBlueKwh: 0, hpBlueKwh: 0 });
+  renderer.context.renderTable([row]);
+  const table = renderer.elements.get("dailyTableBody").innerHTML;
+  assert.match(table, /Avant Tempo/);
+  assert.equal((table.match(/<td\b/g) || []).length, 9);
 });
