@@ -50,9 +50,10 @@
           <button class="period-add" id="addPreviousPeriod" type="button">Ajouter une période avant Tempo</button>
           <p class="comparison-note">Les bornes sont inclusives. Une fin vide signifie sans date de fin ; les périodes ne doivent pas se chevaucher. Laisser un prix vide s'il est inconnu.</p>
           <p class="comparison-note">Les rappels de facture et frais exceptionnels ne sont pas inclus dans les calculs.</p>
-          <label class="period-import">Ajouter des périodes depuis un fichier JSON <input id="periodImport" type="file" accept=".json,application/json" /></label>
-          <p class="comparison-note">Les périodes importées sont ajoutées au formulaire ; elles ne modifient les réglages qu'après enregistrement.</p>
-          <div class="settings-actions"><button type="submit">Enregistrer</button><span id="settingsMessage" role="status"></span></div>
+          <label class="period-import">Mode d'import <select id="periodImportMode"><option value="append">Ajouter aux périodes existantes</option><option value="replacePrevious">Remplacer uniquement les périodes avant Tempo</option></select></label>
+          <label class="period-import">Importer des périodes depuis un fichier JSON <input id="periodImport" type="file" accept=".json,application/json" /></label>
+          <p class="comparison-note">L'import est conservé en brouillon sur cet appareil ; cliquez sur Enregistrer pour appliquer les tarifs.</p>
+          <div class="settings-actions"><button type="submit">Enregistrer</button><button id="settingsRestore" type="button" hidden>Restaurer la sauvegarde précédente</button><span id="settingsMessage" role="status"></span></div>
         </form>
       </section>
 

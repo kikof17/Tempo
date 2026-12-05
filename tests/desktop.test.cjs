@@ -37,7 +37,7 @@ function makeRenderer(storage) {
 
 function makeStorage() {
   const values = new Map();
-  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
 }
 
 test("monthly chart sorts months chronologically across years", async () => {
@@ -629,6 +629,11 @@ test("period conversion preserves values when taxes are missing and updates them
   const second = renderer.context.syncPeriodConversion(row, false, "ttc");
   assert.equal(second.unavailable, false);
   assert.equal(row.dataset.conversionIncomplete, "false");
+  assert.equal(second.preserved, 2);
+  assert.equal(inputs.hcHt.value, "0.11");
+  assert.equal(inputs.hpHt.value, "0.22");
+  assert.match(status.textContent, /conservées/);
+  renderer.context.syncPeriodConversion(row, false, "ttc", true);
   assert.equal(inputs.hcHt.value, "0.1");
   assert.equal(inputs.hpHt.value, "0.2");
   assert.equal(inputs.annualSubscriptionHt.value, "300");
@@ -644,4 +649,49 @@ test("period conversion preserves values when taxes are missing and updates them
   const missingSource = renderer.context.syncPeriodConversion(row, false, "ttc");
   assert.equal(missingSource.unavailable, true);
   assert.equal(inputs.hcHt.value, "0.15");
+});
+
+test("the last valid contract configuration is saved and recovered if current data is damaged", async () => {
+  const storage = makeStorage();
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  const settings = { supplier: "Exemple", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [{ startDate: "2025-01-01", endDate: null, hcTtc: 0.1, hpTtc: 0.2, annualSubscriptionTtc: 365 }] };
+  renderer.context.saveContractSettings(settings);
+  renderer.context.saveContractSettings({ ...settings, supplier: "Nouveau" });
+  assert.equal(JSON.parse(storage.getItem("tempo-tracker-contract-settings-backup-v1")).supplier, "Exemple");
+  storage.setItem("tempo-tracker-contract-settings-v1", "{invalid");
+  const restarted = makeRenderer(storage);
+  await restarted.context.boot();
+  assert.equal(restarted.elements.get("setting-supplier").value, "Exemple");
+  assert.match(restarted.elements.get("settingsMessage").textContent, /sauvegarde valide/);
+});
+
+test("import can replace only prior periods without modifying Tempo or supplier", async () => {
+  const renderer = makeRenderer(makeStorage());
+  await renderer.context.boot();
+  const current = renderer.context.normalizeContractSettings({ supplier: "Exemple", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [{ startDate: "2026-06-16", endDate: null, tariffs: { hcBlue: 0.1, hpBlue: 0.2, hcWhite: 0.3, hpWhite: 0.4, hcRed: 0.5, hpRed: 0.6 }, annualSubscriptionTtc: 365 }], previousPeriods: [{ startDate: "0001-01-01", endDate: null, hcTtc: 0.1, hpTtc: 0.2, annualSubscriptionTtc: 300 }] });
+  const imported = { tempoPeriods: [], previousPeriods: [{ startDate: "2023-01-01", endDate: "2026-06-15", hcTtc: 0.15, hpTtc: 0.25, annualSubscriptionTtc: 400 }] };
+  assert.throws(() => renderer.context.mergeImportedPeriods(current, imported, false));
+  const result = renderer.context.mergeImportedPeriods(current, imported, true);
+  assert.equal(result.supplier, "Exemple");
+  assert.equal(result.tempoPeriods[0].tariffs.hcBlue, 0.1);
+  assert.equal(result.previousPeriods[0].hcTtc, 0.15);
+  assert.equal(current.previousPeriods[0].hcTtc, 0.1);
+  assert.throws(() => renderer.context.mergeImportedPeriods(current, { tempoPeriods: [], previousPeriods: [] }, true));
+});
+
+test("a failed backup does not overwrite the current contract configuration", async () => {
+  const storage = makeStorage();
+  const renderer = makeRenderer(storage);
+  await renderer.context.boot();
+  const settings = { supplier: "Exemple", subscribedPowerKva: null, tempoStartDate: "2026-06-16", tempoPeriods: [], previousPeriods: [] };
+  renderer.context.saveContractSettings(settings);
+  const original = storage.getItem("tempo-tracker-contract-settings-v1");
+  const setItem = storage.setItem;
+  storage.setItem = (key, value) => {
+    if (key === "tempo-tracker-contract-settings-backup-v1") throw new Error("Stockage insuffisant");
+    setItem(key, value);
+  };
+  assert.throws(() => renderer.context.saveContractSettings({ ...settings, supplier: "Nouveau" }));
+  assert.equal(storage.getItem("tempo-tracker-contract-settings-v1"), original);
 });

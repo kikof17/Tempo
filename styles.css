@@ -199,7 +199,8 @@ input[type="file"] {
 .period-heading input { padding: 8px; border: 1px solid #c5d8d2; border-radius: 6px; font: inherit; }
 .period-taxes { margin-top: 12px; }
 .period-conversion-status { margin: 6px 0 0; color: #825314; font-size: 0.8rem; }
-.period-add, .period-remove { padding: 7px 10px; border: 1px solid #148965; border-radius: 6px; background: white; color: #15604a; font: inherit; cursor: pointer; }
+.period-add, .period-remove, .period-recalculate, .period-use-visible { padding: 7px 10px; border: 1px solid #148965; border-radius: 6px; background: white; color: #15604a; font: inherit; cursor: pointer; }
+.period-recalculate, .period-use-visible { margin: 8px 8px 0 0; }
 .period-remove { min-width: 38px; font-size: 1.1rem; }
 .period-import { display: grid; width: fit-content; gap: 6px; margin-top: 16px; font-size: 0.85rem; }
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; }

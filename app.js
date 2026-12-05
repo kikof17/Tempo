@@ -10,6 +10,8 @@ const TARIFFS = {
 let annualSubscriptionTtc = 345.48;
 const IMPORT_STORAGE_KEY = "tempo-tracker-imported-rows-v1";
 const SETTINGS_STORAGE_KEY = "tempo-tracker-contract-settings-v1";
+const SETTINGS_BACKUP_KEY = "tempo-tracker-contract-settings-backup-v1";
+const SETTINGS_DRAFT_KEY = "tempo-tracker-contract-settings-import-draft-v1";
 const DEFAULT_CONTRACT_SETTINGS = {
   supplier: "",
   subscribedPowerKva: null,
@@ -191,6 +193,17 @@ function loadContractSettings() {
     }
   } catch (error) {
     settingsLoadWarning = "Paramètres enregistrés illisibles : vérifiez-les avant de les enregistrer à nouveau.";
+    try {
+      const backup = localStorage.getItem(SETTINGS_BACKUP_KEY);
+      if (backup) {
+        const settings = normalizeContractSettings(JSON.parse(backup));
+        validateContractSettings(settings);
+        applyContractSettings(settings);
+        settingsLoadWarning = "Paramètres illisibles : la dernière sauvegarde valide a été chargée. Vérifiez puis enregistrez.";
+      }
+    } catch (backupError) {
+      console.error(backupError);
+    }
   }
 }
 
@@ -218,6 +231,15 @@ function validateContractSettings(settings) {
 function saveContractSettings(settings) {
   settings = normalizeContractSettings(settings);
   validateContractSettings(settings);
+  const previous = localStorage.getItem(SETTINGS_STORAGE_KEY);
+  if (previous && previous !== JSON.stringify(settings)) {
+    try {
+      validateContractSettings(normalizeContractSettings(JSON.parse(previous)));
+      localStorage.setItem(SETTINGS_BACKUP_KEY, previous);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && error.message !== "Paramètres invalides.") throw error;
+    }
+  }
   localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
   applyContractSettings(settings);
   allRows = mergeAndRepairRows(sourceRows).sort((first, second) => first.date - second.date);
@@ -226,16 +248,31 @@ function saveContractSettings(settings) {
   refreshStatus();
 }
 
+function mergeImportedPeriods(current, imported, replacePrevious) {
+  if (!imported || typeof imported !== "object" || Array.isArray(imported)) throw new Error("Fichier de périodes invalide.");
+  const tempoPeriods = imported.tempoPeriods ?? [];
+  const previousPeriods = imported.previousPeriods ?? [];
+  if (!Array.isArray(tempoPeriods) || !Array.isArray(previousPeriods)) throw new Error("Fichier de périodes invalide.");
+  if (replacePrevious && (!previousPeriods.length || tempoPeriods.length)) throw new Error("Le remplacement exige uniquement des périodes avant Tempo.");
+  const combined = normalizeContractSettings({
+    ...current,
+    tempoPeriods: [...current.tempoPeriods, ...tempoPeriods],
+    previousPeriods: replacePrevious ? previousPeriods : [...current.previousPeriods, ...previousPeriods],
+  });
+  validateContractSettings(combined);
+  return combined;
+}
+
 function settingsInput(name) {
   return document.getElementById(`setting-${name}`);
 }
 
-function populateSettingsForm() {
+function populateSettingsForm(settings = contractSettings) {
   for (const name of ["supplier", "subscribedPowerKva", "tempoStartDate"]) {
-    settingsInput(name).value = contractSettings[name] ?? "";
+    settingsInput(name).value = settings[name] ?? "";
   }
-  document.getElementById("tempoPeriods").innerHTML = contractSettings.tempoPeriods.map((period) => periodMarkup(period, true)).join("");
-  document.getElementById("previousPeriods").innerHTML = contractSettings.previousPeriods.map((period) => periodMarkup(period, false)).join("");
+  document.getElementById("tempoPeriods").innerHTML = settings.tempoPeriods.map((period) => periodMarkup(period, true)).join("");
+  document.getElementById("previousPeriods").innerHTML = settings.previousPeriods.map((period) => periodMarkup(period, false)).join("");
 }
 
 function periodMarkup(period, tempo) {
@@ -246,10 +283,10 @@ function periodMarkup(period, tempo) {
   const htPrices = tempo ? colorNames.map(([key, label]) => field(`${key}Ht`, label, period.tariffsHt?.[key], "€/kWh HT")).join("")
     : field("hcHt", "Heures creuses", period.hcHt, "€/kWh HT") + field("hpHt", "Heures pleines", period.hpHt, "€/kWh HT");
   const ht = period.priceBasis === "ht";
-  return `<div class="tariff-period" data-period data-current-basis="${ht ? "ht" : "ttc"}" data-conversion-source="${ht ? "ht" : "ttc"}"><div class="period-heading"><label>À partir du <input data-field="startDate" type="date" value="${period.startDate ?? ""}" required /></label><label>Jusqu'au <input data-field="endDate" type="date" value="${period.endDate ?? ""}" /></label><label>Prix saisis <select data-field="priceBasis"><option value="ttc"${ht ? "" : " selected"}>TTC</option><option value="ht"${ht ? " selected" : ""}>HT</option></select></label><button class="period-remove" type="button" title="Supprimer cette période" aria-label="Supprimer cette période">×</button></div><div class="settings-grid" data-basis="ttc"${ht ? " hidden" : ""}>${ttcPrices}${field("annualSubscriptionTtc", "Abonnement", period.annualSubscriptionTtc, "€/an TTC")}</div><div class="settings-grid" data-basis="ht"${ht ? "" : " hidden"}>${htPrices}${field("annualSubscriptionHt", "Abonnement", period.annualSubscriptionHt, "€/an HT")}</div><div class="settings-grid period-taxes">${field("energyTaxHtPerKwh", "CSPE / taxe énergie", period.energyTaxHtPerKwh, "€/kWh HT")}${field("energyVatPercent", "TVA énergie", period.energyVatPercent, "%")}${field("subscriptionVatPercent", "TVA abonnement", period.subscriptionVatPercent, "%")}${field("annualCtaHt", "CTA annualisée", period.annualCtaHt, "€/an HT")}${field("ctaVatPercent", "TVA CTA", period.ctaVatPercent, "%")}</div><p class="comparison-note">La CTA doit être un montant annuel HT, et non le montant partiel d'une facture.</p><p class="period-conversion-status" data-conversion-status role="status" aria-live="polite"></p></div>`;
+  return `<div class="tariff-period" data-period data-current-basis="${ht ? "ht" : "ttc"}" data-conversion-source="${ht ? "ht" : "ttc"}"><div class="period-heading"><label>À partir du <input data-field="startDate" type="date" value="${period.startDate ?? ""}" required /></label><label>Jusqu'au <input data-field="endDate" type="date" value="${period.endDate ?? ""}" /></label><label>Prix saisis <select data-field="priceBasis"><option value="ttc"${ht ? "" : " selected"}>TTC</option><option value="ht"${ht ? " selected" : ""}>HT</option></select></label><button class="period-remove" type="button" title="Supprimer cette période" aria-label="Supprimer cette période">×</button></div><div class="settings-grid" data-basis="ttc"${ht ? " hidden" : ""}>${ttcPrices}${field("annualSubscriptionTtc", "Abonnement", period.annualSubscriptionTtc, "€/an TTC")}</div><div class="settings-grid" data-basis="ht"${ht ? "" : " hidden"}>${htPrices}${field("annualSubscriptionHt", "Abonnement", period.annualSubscriptionHt, "€/an HT")}</div><div class="settings-grid period-taxes">${field("energyTaxHtPerKwh", "CSPE / taxe énergie", period.energyTaxHtPerKwh, "€/kWh HT")}${field("energyVatPercent", "TVA énergie", period.energyVatPercent, "%")}${field("subscriptionVatPercent", "TVA abonnement", period.subscriptionVatPercent, "%")}${field("annualCtaHt", "CTA annualisée", period.annualCtaHt, "€/an HT")}${field("ctaVatPercent", "TVA CTA", period.ctaVatPercent, "%")}</div><p class="comparison-note">La CTA doit être un montant annuel HT, et non le montant partiel d'une facture.</p><p class="period-conversion-status" data-conversion-status role="status" aria-live="polite"></p><button class="period-recalculate" type="button" hidden>Remplacer par les valeurs recalculées</button><button class="period-use-visible" type="button" hidden>Conserver les prix affichés</button></div>`;
 }
 
-function syncPeriodConversion(row, tempo, sourceBasis) {
+function syncPeriodConversion(row, tempo, sourceBasis, overwrite = false) {
   const field = (name) => row.querySelector(`[data-field="${name}"]`);
   const number = (name) => {
     const value = field(name).value;
@@ -261,6 +298,7 @@ function syncPeriodConversion(row, tempo, sourceBasis) {
     : [{ ht: "hcHt", ttc: "hcTtc" }, { ht: "hpHt", ttc: "hpTtc" }];
   let converted = 0;
   let unavailable = false;
+  let preserved = 0;
   const assign = (source, target, result) => {
     const destination = field(target);
     if (number(source) === null) {
@@ -271,6 +309,10 @@ function syncPeriodConversion(row, tempo, sourceBasis) {
     if (result === null) {
       if (destination.dataset.autoConverted === "true") destination.value = "";
       unavailable = true;
+      return;
+    }
+    if (!overwrite && destination.value !== "" && destination.dataset.autoConverted !== "true") {
+      if (Math.abs(Number(destination.value) - result) > 1e-10) preserved += 1;
       return;
     }
     destination.value = String(result);
@@ -284,10 +326,18 @@ function syncPeriodConversion(row, tempo, sourceBasis) {
   assign(subscription[sourceBasis], subscription[targetBasis], convertSubscriptionPrice(number(subscription[sourceBasis]), number("subscriptionVatPercent"), number("annualCtaHt"), number("ctaVatPercent"), targetBasis));
   const status = row.querySelector("[data-conversion-status]");
   row.dataset.conversionIncomplete = String(unavailable);
+  row.dataset.conversionConflict = String(preserved > 0);
   status.textContent = unavailable
     ? "Conversion incomplète : vérifiez les prix, les taxes et la CTA ; les valeurs précédentes non recalculables sont conservées."
-    : (converted ? "Conversion calculée avec les taxes indiquées ; des arrondis sont possibles." : "");
-  return { converted, unavailable };
+    : (preserved ? "Des valeurs déjà renseignées ont été conservées ; vérifiez les écarts entre HT et TTC." : (converted ? "Conversion calculée avec les taxes indiquées ; des arrondis sont possibles." : ""));
+  return { converted, unavailable, preserved };
+}
+
+function updateConversionActions(row) {
+  const conflict = row.dataset.conversionConflict === "true";
+  const incomplete = row.dataset.conversionIncomplete === "true";
+  row.querySelector(".period-recalculate").hidden = !conflict;
+  row.querySelector(".period-use-visible").hidden = row.dataset.currentBasis === row.dataset.conversionSource || (!conflict && !incomplete);
 }
 
 function readPeriod(row, tempo) {
@@ -322,6 +372,21 @@ function bindPeriodEditor(containerId, buttonId, tempo) {
     container.querySelectorAll('[data-field="startDate"]')[rows.length].focus();
   });
   container.addEventListener("click", (event) => {
+    const recalculate = event.target.closest(".period-recalculate");
+    if (recalculate && container.contains(recalculate)) {
+      const row = recalculate.closest("[data-period]");
+      syncPeriodConversion(row, tempo, row.dataset.conversionSource, true);
+      updateConversionActions(row);
+      return;
+    }
+    const useVisible = event.target.closest(".period-use-visible");
+    if (useVisible && container.contains(useVisible)) {
+      const row = useVisible.closest("[data-period]");
+      row.dataset.conversionSource = row.dataset.currentBasis;
+      syncPeriodConversion(row, tempo, row.dataset.conversionSource);
+      updateConversionActions(row);
+      return;
+    }
     const button = event.target.closest(".period-remove");
     if (button && container.contains(button)) button.closest("[data-period]").remove();
   });
@@ -333,6 +398,7 @@ function bindPeriodEditor(containerId, buttonId, tempo) {
     row.querySelector('[data-basis="ttc"]').hidden = ht;
     row.querySelector('[data-basis="ht"]').hidden = !ht;
     row.dataset.currentBasis = event.target.value;
+    updateConversionActions(row);
   });
   container.addEventListener("input", (event) => {
     if (event.target.type !== "number") return;
@@ -342,26 +408,74 @@ function bindPeriodEditor(containerId, buttonId, tempo) {
     const basis = event.target.closest("[data-basis]");
     if (basis) row.dataset.conversionSource = basis.dataset.basis;
     syncPeriodConversion(row, tempo, row.dataset.conversionSource);
+    updateConversionActions(row);
   });
 }
 
 function bindSettings() {
   populateSettingsForm();
   els.settingsMessage.textContent = settingsLoadWarning;
+  const restoreButton = document.getElementById("settingsRestore");
+  const updateRestoreButton = () => { restoreButton.hidden = !localStorage.getItem(SETTINGS_BACKUP_KEY); };
+  updateRestoreButton();
+  let importDraftActive = false;
+  try {
+    const savedDraft = localStorage.getItem(SETTINGS_DRAFT_KEY);
+    if (savedDraft) {
+      const draft = normalizeContractSettings(JSON.parse(savedDraft));
+      validateContractSettings(draft);
+      populateSettingsForm(draft);
+      importDraftActive = true;
+      els.settingsPanel.hidden = false;
+      els.settingsToggle.setAttribute("aria-expanded", "true");
+      els.settingsMessage.textContent = "Brouillon d'import retrouvé : vérifiez puis cliquez sur Enregistrer.";
+    }
+  } catch (error) {
+    els.settingsMessage.textContent = "Brouillon d'import illisible. Les paramètres enregistrés restent inchangés.";
+  }
   bindPeriodEditor("tempoPeriods", "addTempoPeriod", true);
   bindPeriodEditor("previousPeriods", "addPreviousPeriod", false);
+  const readSettingsForm = () => {
+    const optionalNumber = (name) => settingsInput(name).value === "" ? null : Number(settingsInput(name).value);
+    return {
+      supplier: settingsInput("supplier").value.trim(),
+      subscribedPowerKva: optionalNumber("subscribedPowerKva"),
+      tempoStartDate: settingsInput("tempoStartDate").value,
+      tempoPeriods: [...document.getElementById("tempoPeriods").querySelectorAll("[data-period]")].map((row) => readPeriod(row, true)),
+      previousPeriods: [...document.getElementById("previousPeriods").querySelectorAll("[data-period]")].map((row) => readPeriod(row, false)),
+    };
+  };
+  const unresolvedConversion = () => [...els.settingsForm.querySelectorAll("[data-period]")].some((row) => (row.dataset.conversionIncomplete === "true" || row.dataset.conversionConflict === "true") && row.dataset.currentBasis !== row.dataset.conversionSource);
+  const updateDraft = () => {
+    if (!importDraftActive) return;
+    try {
+      if (unresolvedConversion()) throw new Error("Conversion incomplète.");
+      const draft = normalizeContractSettings(readSettingsForm());
+      validateContractSettings(draft);
+      localStorage.setItem(SETTINGS_DRAFT_KEY, JSON.stringify(draft));
+      els.settingsMessage.textContent = "Brouillon conservé sur cet appareil. Cliquez sur Enregistrer pour appliquer les tarifs.";
+    } catch (error) {
+      els.settingsMessage.textContent = "Modifications non enregistrées : le dernier brouillon valide est conservé.";
+    }
+  };
+  els.settingsForm.addEventListener("input", updateDraft);
+  els.settingsForm.addEventListener("change", updateDraft);
+  els.settingsForm.addEventListener("click", (event) => {
+    if (event.target.closest(".period-remove, .period-add, .period-recalculate, .period-use-visible")) updateDraft();
+  });
   document.getElementById("periodImport").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
       const imported = JSON.parse(await file.text());
-      const settings = normalizeContractSettings({ supplier: "", subscribedPowerKva: null, tempoStartDate: contractSettings.tempoStartDate, tempoPeriods: imported.tempoPeriods ?? [], previousPeriods: imported.previousPeriods ?? [] });
-      validateContractSettings(settings);
-      document.getElementById("tempoPeriods").insertAdjacentHTML("beforeend", settings.tempoPeriods.map((period) => periodMarkup(period, true)).join(""));
-      document.getElementById("previousPeriods").insertAdjacentHTML("beforeend", settings.previousPeriods.map((period) => periodMarkup(period, false)).join(""));
-      els.settingsMessage.textContent = "Périodes ajoutées au formulaire. Vérifiez les chevauchements avant d'enregistrer.";
+      if (unresolvedConversion()) throw new Error("Conversion incomplète.");
+      const draft = mergeImportedPeriods(readSettingsForm(), imported, document.getElementById("periodImportMode").value === "replacePrevious");
+      localStorage.setItem(SETTINGS_DRAFT_KEY, JSON.stringify(draft));
+      populateSettingsForm(draft);
+      importDraftActive = true;
+      els.settingsMessage.textContent = "Brouillon importé et conservé sur cet appareil. Cliquez sur Enregistrer pour appliquer les tarifs.";
     } catch (error) {
-      els.settingsMessage.textContent = "Fichier de périodes invalide. Aucun réglage enregistré n'a été modifié.";
+      els.settingsMessage.textContent = "Import impossible : vérifiez le fichier, les périodes qui se chevauchent ou le mode de remplacement. Aucun réglage enregistré n'a été modifié.";
     } finally {
       event.target.value = "";
     }
@@ -370,23 +484,36 @@ function bindSettings() {
     els.settingsPanel.hidden = !els.settingsPanel.hidden;
     els.settingsToggle.setAttribute("aria-expanded", String(!els.settingsPanel.hidden));
   });
+  restoreButton.addEventListener("click", () => {
+    if (!window.confirm("Restaurer la configuration précédente ? Les modifications non enregistrées du formulaire seront remplacées.")) return;
+    try {
+      const backup = localStorage.getItem(SETTINGS_BACKUP_KEY);
+      if (!backup) throw new Error("Sauvegarde introuvable.");
+      const settings = normalizeContractSettings(JSON.parse(backup));
+      validateContractSettings(settings);
+      saveContractSettings(settings);
+      localStorage.removeItem(SETTINGS_DRAFT_KEY);
+      importDraftActive = false;
+      populateSettingsForm();
+      updateRestoreButton();
+      els.settingsMessage.textContent = "Sauvegarde précédente restaurée et enregistrée sur cet appareil.";
+    } catch (error) {
+      els.settingsMessage.textContent = "Restauration impossible. Vérifiez la sauvegarde et le stockage local.";
+    }
+  });
   els.settingsForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const unresolved = [...els.settingsForm.querySelectorAll("[data-period]")].some((row) => row.dataset.conversionIncomplete === "true" && row.dataset.currentBasis !== row.dataset.conversionSource);
-    if (unresolved) {
-      els.settingsMessage.textContent = "Conversion incomplète : renseignez les taxes ou saisissez les prix dans le mode choisi avant d'enregistrer.";
+    if (unresolvedConversion()) {
+      els.settingsMessage.textContent = "Conversion à vérifier : renseignez les taxes, recalculez ou choisissez de conserver les prix affichés avant d'enregistrer.";
       return;
     }
-    const optionalNumber = (name) => settingsInput(name).value === "" ? null : Number(settingsInput(name).value);
-    const settings = {
-      supplier: settingsInput("supplier").value.trim(),
-      subscribedPowerKva: optionalNumber("subscribedPowerKva"),
-      tempoStartDate: settingsInput("tempoStartDate").value,
-      tempoPeriods: [...document.getElementById("tempoPeriods").querySelectorAll("[data-period]")].map((row) => readPeriod(row, true)),
-      previousPeriods: [...document.getElementById("previousPeriods").querySelectorAll("[data-period]")].map((row) => readPeriod(row, false)),
-    };
     try {
-      saveContractSettings(settings);
+      saveContractSettings(readSettingsForm());
+      if (importDraftActive) {
+        localStorage.removeItem(SETTINGS_DRAFT_KEY);
+        importDraftActive = false;
+      }
+      updateRestoreButton();
       els.settingsMessage.textContent = "Paramètres enregistrés sur cet appareil.";
     } catch (error) {
       els.settingsMessage.textContent = "Enregistrement impossible : vérifiez les dates, les périodes qui se chevauchent, les prix et le stockage local.";
