@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { EventEmitter } = require("node:events");
 
 const appSource = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
 const mainSource = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
@@ -14,7 +15,7 @@ function makeRenderer(storage) {
     if (!elements.has(id)) elements.set(id, { value: id === "monthSelect" ? "all" : "", innerHTML: "", textContent: "", style: {}, addEventListener() {} });
     return elements.get(id);
   } };
-  const ipcRenderer = { invoke: async () => ({}) };
+  const ipcRenderer = { invoke: async () => ({}), on() {} };
   const context = vm.createContext({
     document, console: { error() {} }, Intl, Date, JSON, Number, Map, Set,
     localStorage: storage,
@@ -78,7 +79,8 @@ test("GitHub version check handles newer, current, absent and unavailable releas
     net: { fetch: async () => response },
     shell: { openExternal: async () => {} },
   };
-  vm.runInNewContext(mainSource, { require: (name) => name === "electron" ? electron : require(name), AbortSignal, __dirname });
+  const updater = { on() {}, removeListener() {} };
+  vm.runInNewContext(mainSource, { require: (name) => name === "electron" ? electron : name === "electron-updater" ? { autoUpdater: updater } : require(name), AbortSignal, __dirname });
   response = { ok: true, json: async () => ({ tag_name: "v1.0.3" }) };
   assert.equal((await handlers["check-for-updates"]()).available, true);
   response = { ok: true, json: async () => ({ tag_name: "v1.0.2" }) };
@@ -89,19 +91,67 @@ test("GitHub version check handles newer, current, absent and unavailable releas
   assert.match((await handlers["check-for-updates"]()).message, /Impossible/);
 });
 
-test("daily table separates colors, HC and HP costs, and missing values", async () => {
+test("daily table has one row per date with color columns and complete totals", async () => {
   const renderer = makeRenderer(makeStorage());
   await renderer.context.boot();
   const csv = "a\nb\n08/11/2026;;10;100;5;200;2;10;3;20;0;0;0;0\n09/11/2026;;0;100;0;200;0;10;0;20;1;1;NC;0";
   await renderer.context.handleCsvImport([{ text: async () => csv }]);
   const table = renderer.elements.get("dailyTableBody").innerHTML;
-  assert.match(table, /day-color-blue">Bleu/);
-  assert.match(table, /day-color-white">Blanc/);
-  assert.match(table, /day-color-red">Rouge/);
-  assert.match(table, /<td>10<\/td>\s*<td>1,36\s*€<\/td>\s*<td>5<\/td>\s*<td>0,83\s*€<\/td>\s*<td>15<\/td>\s*<td>2,18\s*€<\/td>/);
-  assert.match(table, /day-color-red">Rouge<\/span><\/td>\s*<td>1<\/td>\s*<td>0,16\s*€<\/td>\s*<td>0<\/td>/);
-  renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 10), hcRedKwh: 1, hpRedKwh: null })]);
-  assert.match(renderer.elements.get("dailyTableBody").innerHTML, /<td>-<\/td>\s*<td>-<\/td>\s*<td>-<\/td>\s*<td>-<\/td>/);
+  assert.equal((table.match(/<tr>/g) || []).length, 2);
+  const row = table.match(/<tr>[^]*?<\/tr>/g).find((entry) => entry.includes("08/11/2026"));
+  const cells = [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]);
+  assert.equal(cells.length, 21);
+  assert.deepEqual([cells[1], cells[2], cells[3], cells[7], cells[8], cells[9]], ["10", "2", "0", "5", "3", "0"]);
+  assert.match(cells[4], /1,36\s*€/);
+  assert.match(cells[11], /0,58\s*€/);
+  assert.equal(cells[13], "15");
+  assert.equal(cells[14], "5");
+  assert.equal(cells[19], "20");
+  assert.match(cells[20], /3,07\s*€/);
+  renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 10), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 1, hpRedKwh: null })]);
+  const partial = [...renderer.elements.get("dailyTableBody").innerHTML.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]);
+  assert.deepEqual([partial[9], partial[12], partial[15], partial[18], partial[19], partial[20]], ["-", "-", "-", "-", "-", "-"]);
   renderer.context.renderTable([renderer.context.enrichRow({ date: new Date(2026, 10, 11), hcBlueKwh: 0, hpBlueKwh: 0, hcWhiteKwh: 0, hpWhiteKwh: 0, hcRedKwh: 0, hpRedKwh: 0 })]);
-  assert.match(renderer.elements.get("dailyTableBody").innerHTML, /Indéterminée.*<td>0<\/td>/s);
+  assert.match(renderer.elements.get("dailyTableBody").innerHTML, /class="daily-total">0<\/td>/);
+});
+
+test("desktop updater downloads with progress and installs only after confirmation", async () => {
+  const handlers = {};
+  const progress = [];
+  let confirmed = false;
+  let installed = false;
+  let downloadFails = true;
+  const updater = new EventEmitter();
+  updater.checkForUpdates = async () => ({ isUpdateAvailable: true });
+  updater.downloadUpdate = async () => {
+    updater.emit("download-progress", { percent: 42.6 });
+    if (downloadFails) throw new Error("network error");
+    return ["installer.exe"];
+  };
+  updater.quitAndInstall = () => { installed = true; };
+  const electron = {
+    app: { isPackaged: true, getVersion: () => "1.0.2", whenReady: () => new Promise(() => {}), on() {} },
+    BrowserWindow: { fromWebContents: () => ({}) },
+    dialog: { showMessageBox: async () => ({ response: confirmed ? 0 : 1 }) },
+    ipcMain: { handle: (name, callback) => { handlers[name] = callback; } },
+    net: { fetch: async () => ({ ok: true, json: async () => ({ tag_name: "v1.0.3" }) }) },
+  };
+  vm.runInNewContext(mainSource, {
+    require: (name) => name === "electron" ? electron : name === "electron-updater" ? { autoUpdater: updater } : require(name),
+    AbortSignal, __dirname, console: { error() {} },
+  });
+  const event = { sender: { isDestroyed: () => false, send: (_name, value) => progress.push(value) } };
+  assert.equal((await handlers["download-update"](event)).success, false);
+  await handlers["check-for-updates"]();
+  assert.equal((await handlers["download-update"](event)).success, false);
+  assert.equal((await handlers["install-update"](event)).success, false);
+  downloadFails = false;
+  assert.equal((await handlers["download-update"](event)).success, true);
+  assert.deepEqual(progress, [43, 43]);
+  assert.equal(updater.listenerCount("download-progress"), 0);
+  assert.equal((await handlers["install-update"](event)).success, false);
+  assert.equal(installed, false);
+  confirmed = true;
+  assert.equal((await handlers["install-update"](event)).success, true);
+  assert.equal(installed, true);
 });

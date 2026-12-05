@@ -52,6 +52,7 @@ const els = {
   updateStatus: document.getElementById("updateStatus"),
   standardDailyHeader: document.getElementById("standardDailyHeader"),
   desktopDailyHeader: document.getElementById("desktopDailyHeader"),
+  desktopDailyColors: document.getElementById("desktopDailyColors"),
   desktopDailyNote: document.getElementById("desktopDailyNote"),
 };
 
@@ -510,36 +511,29 @@ function renderTable(rows) {
 
   if (isDesktopApp()) {
     const colors = [
-      ["Bleu", "blue", "hcBlue", "hpBlue"],
-      ["Blanc", "white", "hcWhite", "hpWhite"],
-      ["Rouge", "red", "hcRed", "hpRed"],
+      ["blue", "hcBlue", "hpBlue"],
+      ["white", "hcWhite", "hpWhite"],
+      ["red", "hcRed", "hpRed"],
     ];
     els.tableBody.innerHTML = displayRows.map((row) => {
-      const activeColors = colors.filter(([, , hc, hp]) => (row[`${hc}Kwh`] || 0) > 0 || (row[`${hp}Kwh`] || 0) > 0);
-      if (!activeColors.length) {
-        const allZero = colors.every(([, , hc, hp]) => row[`${hc}Kwh`] === 0 && row[`${hp}Kwh`] === 0);
-        if (allZero) {
-          return `<tr><td>${formatDate(row.date)}<span class="day-color day-color-unknown">Indéterminée</span></td><td>0</td><td>${money.format(0)}</td><td>0</td><td>${money.format(0)}</td><td>0</td><td>${money.format(0)}</td></tr>`;
-        }
-        return `<tr><td>${formatDate(row.date)}<span class="day-color day-color-unknown">Indéterminée</span></td><td colspan="6">Données de couleur indisponibles</td></tr>`;
-      }
-      return activeColors.map(([label, color, hc, hp]) => {
+      const values = colors.map(([color, hc, hp]) => {
         const hcKwh = row[`${hc}Kwh`];
         const hpKwh = row[`${hp}Kwh`];
-        const hasHc = isFiniteNumber(hcKwh);
-        const hasHp = isFiniteNumber(hpKwh);
-        const hcCost = hasHc ? hcKwh * TARIFFS[hc] : null;
-        const hpCost = hasHp ? hpKwh * TARIFFS[hp] : null;
-        return `<tr>
-          <td>${formatDate(row.date)}<span class="day-color day-color-${color}">${label}</span></td>
-          <td>${hasHc ? numberFr.format(hcKwh) : "-"}</td>
-          <td>${hasHc ? money.format(hcCost) : "-"}</td>
-          <td>${hasHp ? numberFr.format(hpKwh) : "-"}</td>
-          <td>${hasHp ? money.format(hpCost) : "-"}</td>
-          <td>${hasHc && hasHp ? numberFr.format(hcKwh + hpKwh) : "-"}</td>
-          <td>${hasHc && hasHp ? money.format(hcCost + hpCost) : "-"}</td>
-        </tr>`;
-      }).join("");
+        const hcCost = isFiniteNumber(hcKwh) ? hcKwh * TARIFFS[hc] : null;
+        const hpCost = isFiniteNumber(hpKwh) ? hpKwh * TARIFFS[hp] : null;
+        const complete = isFiniteNumber(hcKwh) && isFiniteNumber(hpKwh);
+        return { color, hcKwh, hpKwh, hcCost, hpCost, subtotalKwh: complete ? hcKwh + hpKwh : null, subtotalCost: complete ? hcCost + hpCost : null };
+      });
+      const fields = ["hcKwh", "hcCost", "hpKwh", "hpCost", "subtotalKwh", "subtotalCost"];
+      const cells = fields.map((field) => values.map((value) => {
+        const amount = value[field];
+        const formatted = isFiniteNumber(amount) ? (field.endsWith("Cost") || field === "hcCost" || field === "hpCost" ? money.format(amount) : numberFr.format(amount)) : "-";
+        return `<td class="daily-${value.color}">${formatted}</td>`;
+      }).join("")).join("");
+      const complete = values.every((value) => isFiniteNumber(value.subtotalKwh));
+      const totalKwh = complete ? numberFr.format(values.reduce((sum, value) => sum + value.subtotalKwh, 0)) : "-";
+      const totalCost = complete ? money.format(values.reduce((sum, value) => sum + value.subtotalCost, 0)) : "-";
+      return `<tr><td class="daily-date">${formatDate(row.date)}</td>${cells}<td class="daily-total">${totalKwh}</td><td class="daily-total">${totalCost}</td></tr>`;
     }).join("");
     return;
   }
@@ -617,7 +611,7 @@ function render() {
         <p>Aucune donnee chargee</p>
       </article>
     `;
-    els.tableBody.innerHTML = `<tr><td colspan="${isDesktopApp() ? 7 : 5}">Importe un export CSV pour commencer.</td></tr>`;
+    els.tableBody.innerHTML = `<tr><td colspan="${isDesktopApp() ? 21 : 5}">Importe un export CSV pour commencer.</td></tr>`;
     if (isDesktopApp()) renderComparison([]);
     return;
   }
@@ -732,10 +726,15 @@ function bindDesktopFeatures() {
   if (!isDesktopApp()) return;
   els.standardDailyHeader.hidden = true;
   els.desktopDailyHeader.hidden = false;
+  els.desktopDailyColors.hidden = false;
   els.desktopDailyNote.hidden = false;
   els.comparison.hidden = false;
   els.desktopUpdates.hidden = false;
   const { ipcRenderer } = window.require("electron");
+  let downloaded = false;
+  ipcRenderer.on("update-progress", (_event, percent) => {
+    els.updateStatus.textContent = `Téléchargement : ${percent} %`;
+  });
   els.checkUpdatesBtn.addEventListener("click", async () => {
     els.checkUpdatesBtn.disabled = true;
     els.openReleaseBtn.hidden = true;
@@ -744,13 +743,31 @@ function bindDesktopFeatures() {
       const result = await ipcRenderer.invoke("check-for-updates");
       els.updateStatus.textContent = result.message;
       els.openReleaseBtn.hidden = !result.available;
+      els.openReleaseBtn.textContent = downloaded ? "Installer la mise à jour" : "Télécharger la mise à jour";
     } catch (error) {
       els.updateStatus.textContent = "Impossible de contacter GitHub. Vérifiez votre connexion.";
     } finally {
       els.checkUpdatesBtn.disabled = false;
     }
   });
-  els.openReleaseBtn.addEventListener("click", () => ipcRenderer.invoke("open-release-page"));
+  els.openReleaseBtn.addEventListener("click", async () => {
+    els.openReleaseBtn.disabled = true;
+    els.checkUpdatesBtn.disabled = true;
+    els.updateStatus.textContent = downloaded ? "Confirmation de l'installation..." : "Préparation du téléchargement...";
+    try {
+      const result = await ipcRenderer.invoke(downloaded ? "install-update" : "download-update");
+      els.updateStatus.textContent = result.message;
+      if (result.success && !downloaded) {
+        downloaded = true;
+        els.openReleaseBtn.textContent = "Installer la mise à jour";
+      }
+    } catch (error) {
+      els.updateStatus.textContent = "La mise à jour a échoué. Réessayez plus tard.";
+    } finally {
+      els.openReleaseBtn.disabled = false;
+      els.checkUpdatesBtn.disabled = downloaded;
+    }
+  });
 }
 
 async function boot() {

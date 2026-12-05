@@ -30,7 +30,7 @@
       <section class="update-bar" id="desktopUpdates" hidden>
         <button id="checkUpdatesBtn" type="button">Rechercher des mises à jour</button>
         <span id="updateStatus" role="status" aria-live="polite"></span>
-        <button id="openReleaseBtn" type="button" hidden>Voir la version sur GitHub</button>
+        <button id="openReleaseBtn" type="button" hidden>Télécharger la mise à jour</button>
       </section>
 
       <section class="panel controls">
@@ -98,13 +98,23 @@
                 <th>Répartition</th>
               </tr>
               <tr id="desktopDailyHeader" hidden>
-                <th>Date et couleur</th>
-                <th>Conso HC (kWh)</th>
-                <th>Coût HC (€)</th>
-                <th>Conso HP (kWh)</th>
-                <th>Coût HP (€)</th>
-                <th>Conso totale (kWh)</th>
-                <th>Coût total (€)</th>
+                <th rowspan="2" class="daily-date">Date</th>
+                <th colspan="3" scope="colgroup">Conso HC (kWh)</th>
+                <th colspan="3" scope="colgroup">Coût HC (€)</th>
+                <th colspan="3" scope="colgroup">Conso HP (kWh)</th>
+                <th colspan="3" scope="colgroup">Coût HP (€)</th>
+                <th colspan="3" scope="colgroup">Sous-total conso (kWh)</th>
+                <th colspan="3" scope="colgroup">Sous-total (€)</th>
+                <th rowspan="2" class="daily-total">Conso totale (kWh)</th>
+                <th rowspan="2" class="daily-total">Coût total (€)</th>
+              </tr>
+              <tr id="desktopDailyColors" hidden>
+                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
+                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
+                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
+                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
+                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
+                <th class="daily-blue" scope="col">Bleu</th><th class="daily-white" scope="col">Blanc</th><th class="daily-red" scope="col">Rouge</th>
               </tr>
             </thead>
             <tbody id="dailyTableBody"></tbody>
